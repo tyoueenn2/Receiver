@@ -90,6 +90,14 @@ struct TriggerSettings {
     int button = 1, delay_ms = 100, interval_ms = 100, press_ms = 10;
     int color_radius = 32, color_tolerance = 2; // HSV-only: scan distance and strip half-width, in pixels.
 };
+enum class AimMode { tracking, flick, silent };
+struct FlickSettings {
+    AimMode mode = AimMode::tracking;
+    int button = 4, duration_ms = 12, max_counts = 256, cooldown_ms = 200;
+    int settle_ms = 2, press_ms = 10, return_delay_ms = 0;
+    bool verified_target = false;
+    bool operator==(const FlickSettings&) const = default;
+};
 struct VisualSettings {
     bool boxes = true, fov = true, confidence = true, tracers = false;
     int tracer_origin = 0; // bottom, center, top
@@ -132,6 +140,7 @@ struct Settings {
     ColorSettings color;
     CalibrationRecord calibration;
     ReturnActionSettings return_action;
+    FlickSettings flick;
     int mouse_backend = 0; // 0: Pi UDP, 1: local Windows test mouse, 2: MAKCU serial
     std::string makcu_port;
     int secondary_button = 0;
@@ -179,6 +188,6 @@ class Controller {
     void reset();
     Correction update(const std::vector<Detection>& detections, int width, int height, const Settings& s,
                       const Telemetry& limits, int64_t now, MotionEstimate motion = {},
-                      int64_t capture_ns = 0, const ColorMask* colors = nullptr);
+                      int64_t capture_ns = 0, const ColorMask* colors = nullptr, bool target_only = false);
 };
 } // namespace receiver

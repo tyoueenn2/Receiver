@@ -1,6 +1,6 @@
 # Move click and return
 
-Receiver converts a pixel target into calibrated mouse counts and asks the Pi to execute one ordered move, click, and return operation. The Pi returns the synthetic offset it successfully wrote, preserving the physical mouse's own input. The target computer still receives the movement; display refresh and application input processing determine whether it looks stationary and whether the click is consumed at the intended position.
+Receiver converts a pixel target into calibrated mouse counts and asks the Pi to execute an ordered move, click, and return operation. The Pi returns the synthetic offset it successfully wrote, preserving the physical mouse's own input. The target computer still receives the movement. Display refresh and application input processing determine whether it looks stationary and whether the click is consumed at the intended position.
 
 ## Install compatible components
 
@@ -23,13 +23,26 @@ For **Manual**, enter signed pixels per count and any measured cross-axis respon
 
 Changes to endpoint layout/timing or display/crop geometry require verification. Settings inside another application that Receiver cannot observe require verification after you change them. **Clear calibration** removes the current record. Calibration pauses normal assistance; when calibration started its own session, end that session and start a normal session before arming tracking.
 
+## Flick Aim and Silent Aim
+
+Use these modes with synthetic targets or in an offline aim trainer. Select **Activation > Aim mode**, choose **Flick Aim** or **Silent Aim**, then arm the session. The modes require a verified calibration, fresh capture and UPT3 mouse telemetry, and a Pi proxy that advertises timed flick support. Tracking remains the default for existing and new profiles.
+
+- **Flick Aim** moves to the current eligible detection and stops there.
+- **Silent Aim** uses the same outward movement, settles, sends one left-button press and release, then reverses the synthetic counts the USB writer recorded. Use a separate activation button. The application receives the outward and return reports and can display the movement.
+
+Tap the configured physical mouse button, then release it with the other buttons up. The Proxy passes the physical tap through to the target computer. The release selects the newest inference result that is still valid. A held button, an early tap during cooldown, or a tap during a transaction has no effect. Receiver rejects targets outside the measured calibration range or the configured displacement cap. A delayed command can start only before its capture freshness deadline on the Proxy. Try again with a fresh tap after a rejected action.
+
+Set the activation button, movement duration (0–200 ms), radial displacement cap in HID counts, and cooldown in **Activation**. A duration of zero sends the required reports at the available endpoint cadence. A nonzero duration paces a multi-report outward path. One-count movements can complete in one report. Endpoint backpressure can extend the duration. The cooldown begins at submission, and any active transaction continues to block activation until it ends. Silent Aim also has settle, hold, return delay, and optional desktop feedback verification settings. Desktop calibration requires cursor feedback matching the detection frame. Optional verification waits for new feedback after landing before authorizing the click.
+
+Tracking, ABCurves, automatic clicks, and the legacy move-click-return activation are suspended while either discrete mode is selected. Mode and timing changes disarm. **Cancel flick** asks the Proxy to skip any pending click. Silent Aim releases a started press and attempts to restore the known displacement on the same endpoint. Flick Aim stops at the written position. **Disarm**, Delete, emergency release, and shutdown stop synthetic output and request a release. Physical interruption, link loss, or USB failure may prevent a return. The Proxy keeps a release pending until the same or a compatible USB endpoint can accept it. After a physical interruption or a failed writer, verify position in the trainer before proceeding.
+
 ## Test and use the action
 
 In **Movement > Move, click, and return**, choose the mouse button and settle, press, and return-delay timings. Enter a target in physical desktop coordinates, or uncheck **Test uses desktop coordinates** to use unscaled capture pixels. **Use image center** fills the capture center. Try **Test movement only** before **Test click and return**.
 
 **Verify desktop position before clicking** makes the Pi wait while Receiver checks fresh target-computer cursor feedback. If landing is outside tolerance, Receiver skips the click and requests the return. This mode adds network/feedback latency. Final desktop feedback separately reports whether the return was observed. A successful USB report does not establish what an application did with the click.
 
-Enable **Use move, click, and return** to use the selected detection/color aim point during normal armed assistance. It submits one frozen target and disarms after submission. Re-arm to permit another action. Ordinary smoothing, shaping, tracking corrections, and auto-trigger do not run during the operation. A held activation button can coexist with a different synthetic click button; the requested click button must be released. Physical motion or a button change during the transaction interrupts it.
+In **Tracking** mode, enable **Use move, click, and return** to use the selected detection/color aim point during normal armed assistance. It submits one frozen target and disarms after submission. Re-arm to permit another action. Ordinary smoothing, shaping, tracking corrections, and auto-trigger pause during the operation. A held activation button can coexist with a different synthetic click button. Release the requested click button before activation. Physical motion or a button change during the transaction interrupts it.
 
 Targets outside the calibrated count radius or beyond achievable count quantization are rejected. Do not increase the saved range beyond what was measured. For a rotating view, settle/press timings must allow the application to process the intermediate view; making every stage shorter does not guarantee a correctly located action.
 
@@ -42,3 +55,5 @@ Targets outside the calibrated count radius or beyond achievable count quantizat
 The proxy's Python `MouseProxy.move_action_return()` submits relative HID counts directly; pixel conversion belongs to Receiver. See the proxy's `USAGE.md` for wire layouts and Python examples.
 
 Automated checks cover response fitting, signed/cross-axis mappings, quantization, profile persistence, image registration, protocol validation, partial writes, duplicate requests, cancellation, and real Receiver orchestration against loopback peers. The integration scenarios include automatic desktop/view calibration, manual verification, missing cursor feedback, nonlinear response rejection, and verification that skips a misplaced click. Windows cross-compilation/syntax checks do not measure a real desktop, Raw Gadget endpoint, or application. Precision and timing on actual Pi/Windows hardware remain deployment checks.
+
+Run `ctest --preset linux-tests -V -R '^receiver_flick_pipeline$'` after configuring with `-DRECEIVER_INTEGRATION_TESTS=ON`. This prints synthetic inference throughput and release-to-proxy admission latency with the test worker and a lost Execute retry. The Proxy's `make test` prints loopback submit-to-final-writer timing and checks exact count sums, event order, and cleanup under fault conditions.

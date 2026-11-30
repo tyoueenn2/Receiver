@@ -68,7 +68,7 @@ constexpr PageInfo settings_pages[] = {
     {Page::activation, "activation", "Activation", "ASSISTANCE",
      "Choose when assistance runs and when it should pause.",
      "aim keybind primary secondary button constant tracking continuous cursor frame age stop safety "
-     "maximum"},
+     "maximum flick silent duration cooldown displacement training"},
     {Page::targeting, "targeting", "Targeting", "ASSISTANCE",
      "Choose what to follow, where to aim, and how to track moving targets.",
      "hsv color hybrid detection confidence class preference preferred head player proximity distance type "
@@ -127,7 +127,8 @@ void section(const char* title, const char* description) {
     ImGui::SeparatorText(title);
     ImGui::PopStyleColor();
     ImGui::PopFont();
-    hint(description);
+    if (description)
+        hint(description);
 }
 ImVec4 video_status_color(receiver::VideoState state) {
     using receiver::VideoState;
@@ -748,6 +749,7 @@ int run_gui(const std::string& options) {
                 ? "Waiting for MAKCU. Check its USB connection and serial port."
             : !stats.pi_ready ? "Waiting for the mouse device. Check the Pi address and install its receiver "
                                 "support update."
+            : settings.flick.mode != receiver::AimMode::tracking ? stats.status.c_str()
             : settings.direction.enabled && !stats.motion_available && settings.mouse_backend == 1
                 ? "Waiting for local physical mouse readings."
             : settings.direction.enabled && !stats.motion_available
@@ -1078,6 +1080,8 @@ int run_gui(const std::string& options) {
                 settings.activation_button = 2;
                 settings.secondary_button = 0;
                 settings.tracking.fov_button = 1;
+                if (settings.mouse_backend != 0)
+                    settings.flick.mode = receiver::AimMode::tracking;
                 if (settings.mouse_backend == 2)
                     settings.direction.enabled = false;
                 changed = true;
@@ -1332,38 +1336,86 @@ int run_gui(const std::string& options) {
         if (rendered_page == Page::activation) {
 
             const bool columns = setting_columns("Activation groups");
-            section("Activation mode",
-                    "Arming permits output. This mode determines when that output is active.");
-            int mode = settings.constant_tracking ? 1 : 0;
-            if (combo("Run assistance", &mode,
-                      "While an activation button is held\0Continuously while armed\0")) {
-                settings.constant_tracking = mode == 1;
+            int aim_mode = static_cast<int>(settings.flick.mode);
+            ImGui::BeginDisabled(settings.mouse_backend != 0 || calibration_status.running ||
+                                 calibration_status.operation_active);
+            if (combo("Aim mode", &aim_mode, "Tracking\0Flick Aim\0Silent Aim\0")) {
+                settings.flick.mode = static_cast<receiver::AimMode>(aim_mode);
+                if (settings.flick.mode == receiver::AimMode::silent && settings.flick.button == 1)
+                    settings.flick.button = 4;
                 changed = true;
             }
-            hint("Changing activation mode disarms assistance. Arm it again using the control at the top.");
-            section("Activation buttons", "Use either button on the mouse selected in Connections.");
-            ImGui::BeginDisabled(settings.constant_tracking);
-            int button = settings.activation_button - 1;
-            if (combo("Primary button", &button, mouse_buttons, settings.mouse_backend != 0 ? 5 : 8)) {
-                settings.activation_button = button + 1;
-                changed = true;
-            }
-            const char* secondary[] = {
-                "None",          "Left mouse button", "Right mouse button", "Middle mouse button",
-                "Side button 1", "Side button 2",     "Button 6",           "Button 7",
-                "Button 8"};
-            changed |= combo("Alternate button", &settings.secondary_button, secondary,
-                             settings.mouse_backend != 0 ? 6 : 9);
             ImGui::EndDisabled();
-            if (settings.constant_tracking)
-                hint("Activation buttons are unused in continuous mode.");
-            if (simulate && settings.mouse_backend == 0)
-                hint("The simulated Pi reports the right button as held. Your real buttons do not control "
-                     "it.");
+            const bool flick_mode = settings.flick.mode != receiver::AimMode::tracking;
+            if (settings.mouse_backend != 0)
+                hint("Flick Aim and Silent Aim require Pi UDP output.");
+            if (flick_mode) {
+                auto& flick = settings.flick;
+                const bool silent = flick.mode == receiver::AimMode::silent;
+                hint(silent ? "Tap to flick to the selected target, left-click once, and return."
+                            : "Tap to flick to the selected target and stop there.");
+                ImGui::BeginDisabled(calibration_status.running || calibration_status.operation_active);
+                const int first_button = silent ? 2 : 1;
+                int button = flick.button - first_button;
+                if (combo("Flick activation button", &button, mouse_buttons + (first_button - 1),
+                          9 - first_button)) {
+                    flick.button = button + first_button;
+                    changed = true;
+                }
+                changed |= slider_int("Movement duration", &flick.duration_ms, 0, 200, "%d ms");
+                changed |= slider_int("Maximum displacement", &flick.max_counts, 1, 32767, "%d counts");
+                changed |= slider_int("Cooldown", &flick.cooldown_ms, 0, 5000, "%d ms");
+                if (silent) {
+                    changed |= slider_int("Settle before click", &flick.settle_ms, 0, 1000, "%d ms");
+                    changed |= slider_int("Left-button hold", &flick.press_ms, 1, 1000, "%d ms");
+                    changed |= slider_int("Delay before return", &flick.return_delay_ms, 0, 1000, "%d ms");
+                    changed |= ImGui::Checkbox("Verify desktop position before clicking", &flick.verified_target);
+                }
+                ImGui::EndDisabled();
+                if (calibration_status.operation_active && !calibration_status.running &&
+                    ImGui::Button("Cancel flick"))
+                    app.cancel_flick();
+                if (!stats.flick_status.empty())
+                    ImGui::TextWrapped("Last flick: %s", stats.flick_status.c_str());
+                if (!calibration_status.error.empty())
+                    hint(calibration_status.error.c_str());
+                if (stats.running && !calibration_status.flick_supported)
+                    hint("Waiting for a proxy with timed flick support.");
+                if (!settings.calibration.verified && ImGui::Button("Open calibration settings"))
+                    go_to(Page::movement);
+            } else {
+                section("Tracking activation", nullptr);
+                int mode = settings.constant_tracking ? 1 : 0;
+                if (combo("Run assistance", &mode,
+                          "While an activation button is held\0Continuously while armed\0")) {
+                    settings.constant_tracking = mode == 1;
+                    changed = true;
+                }
+                hint("Changing activation mode disarms assistance. Arm it again using the control at the top.");
+                section("Activation buttons", "Use either button on the mouse selected in Connections.");
+                ImGui::BeginDisabled(settings.constant_tracking);
+                int button = settings.activation_button - 1;
+                if (combo("Primary button", &button, mouse_buttons, settings.mouse_backend != 0 ? 5 : 8)) {
+                    settings.activation_button = button + 1;
+                    changed = true;
+                }
+                const char* secondary[] = {
+                    "None",          "Left mouse button", "Right mouse button", "Middle mouse button",
+                    "Side button 1", "Side button 2",     "Button 6",           "Button 7",
+                    "Button 8"};
+                changed |= combo("Alternate button", &settings.secondary_button, secondary,
+                                 settings.mouse_backend != 0 ? 6 : 9);
+                ImGui::EndDisabled();
+                if (settings.constant_tracking)
+                    hint("Activation buttons are unused in continuous mode.");
+                if (simulate && settings.mouse_backend == 0)
+                    hint("The simulated Pi reports the right button as held. Your real buttons do not control "
+                         "it.");
+            }
             if (columns)
                 ImGui::TableNextColumn();
-            section("Pause conditions", "These checks still apply in continuous mode.");
-            ImGui::BeginDisabled(!windows_desktop || settings.mouse_backend != 1);
+            section("Pause conditions", nullptr);
+            ImGui::BeginDisabled(flick_mode || !windows_desktop || settings.mouse_backend != 1);
             changed |= ImGui::Checkbox("Pause while the Windows cursor is visible", &settings.cursor_check);
             ImGui::EndDisabled();
             hint("Cursor visibility is available only with Windows mouse output. The other computer's cursor "
@@ -1371,8 +1423,7 @@ int run_gui(const std::string& options) {
             changed |= slider_int("Maximum frame age", &settings.max_age_ms, 1, 250, "%d ms");
             hint("Older images cannot produce movement or automatic clicks. Fresh video and mouse telemetry "
                  "are always required.");
-            section("Stop assistance", "Delete or Disarm at the top stops output in either activation mode. "
-                                       "In held mode, releasing the button also pauses assistance.");
+            section("Stop assistance", "Delete or Disarm at the top stops output.");
             if (ImGui::Button("Change mouse output"))
                 go_to(Page::connections);
             if (columns)
@@ -1715,7 +1766,8 @@ int run_gui(const std::string& options) {
             }
             section("Move, click, and return",
                     "Perform one calibrated action on the Pi, then return. Re-arm for another action.");
-            ImGui::BeginDisabled(settings.mouse_backend != 0 || calibration_status.running ||
+            ImGui::BeginDisabled(settings.mouse_backend != 0 ||
+                                 settings.flick.mode != receiver::AimMode::tracking || calibration_status.running ||
                                  calibration_status.operation_active);
             changed |= ImGui::Checkbox("Use move, click, and return", &settings.return_action.enabled);
             changed |= slider_int("Action button", &settings.return_action.button, 1, 8);
@@ -1886,7 +1938,10 @@ int run_gui(const std::string& options) {
 
             const bool columns = setting_columns("Auto click groups");
             section("Automatic clicking", "Uses the selected target and crosshair from Targeting.");
-            ImGui::BeginDisabled(settings.mouse_backend != 0);
+            const bool tracking = settings.flick.mode == receiver::AimMode::tracking;
+            if (!tracking)
+                hint("Automatic clicking is available in Tracking mode.");
+            ImGui::BeginDisabled(settings.mouse_backend != 0 || !tracking);
             changed |= ImGui::Checkbox("Enable automatic clicks", &settings.trigger.enabled);
             ImGui::BeginDisabled(!settings.trigger.enabled);
             int repeat = settings.trigger.spray ? 1 : 0;

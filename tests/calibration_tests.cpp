@@ -30,11 +30,23 @@ int main() {
         Settings settings;
         settings.calibration = record;
         settings.return_action.enabled = true;
+        settings.flick = {AimMode::silent, 5, 20, 128, 500, 4, 20, 3, true};
         auto path = temporary.path / "calibration.json";
         save_settings(settings, path.string());
         auto restored = load_settings(path.string());
         CHECK(restored.calibration.verified && restored.calibration.yy == record.yy &&
               restored.return_action.enabled);
+        CHECK(restored.flick == settings.flick);
+        CHECK(settings_from_json(nlohmann::json::object()).flick.mode == AimMode::tracking);
+        auto invalid_flick = restored;
+        invalid_flick.flick.button = 1;
+        test::rejects([&] { validate(invalid_flick); });
+        invalid_flick = restored;
+        invalid_flick.flick.duration_ms = 201;
+        test::rejects([&] { validate(invalid_flick); });
+        invalid_flick = restored;
+        invalid_flick.mouse_backend = 1;
+        test::rejects([&] { validate(invalid_flick); });
         auto invalid = record;
         invalid.xy = invalid.xx;
         invalid.yy = invalid.yx;
@@ -57,6 +69,17 @@ int main() {
             CHECK(!move_protocol::parse(wire.data(), n, decoded));
         wire[70] = 1;
         CHECK(!move_protocol::parse(wire.data(), wire.size(), decoded));
+        request.flags = move_protocol::timed_flick;
+        request.duration_us = 12'000;
+        request.expires_ns = 0x1122334455667788ull;
+        wire = move_protocol::packet(request);
+        CHECK(wire[6] == 2 && wire[70] == 0x2e && wire[71] == 0xe0 && wire[72] == 0x11 && wire[79] == 0x88);
+        CHECK(move_protocol::parse(wire.data(), wire.size(), decoded) && decoded.stays_at_target() &&
+              decoded.duration_us == 12'000 && decoded.expires_ns == 0x1122334455667788ull);
+        wire[6] |= move_protocol::midpoint;
+        CHECK(!move_protocol::parse(wire.data(), wire.size(), decoded));
+        wire[7] = 1;
+        CHECK(move_protocol::parse(wire.data(), wire.size(), decoded) && !decoded.stays_at_target());
         move_protocol::Ack ack;
         ack.session = 1;
         ack.command = 2;

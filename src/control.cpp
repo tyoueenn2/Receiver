@@ -201,7 +201,7 @@ void Controller::reset() {
 }
 Correction Controller::update(const std::vector<Detection>& ds, int width, int height, const Settings& s,
                               const Telemetry& limits, int64_t now, MotionEstimate motion, int64_t capture_ns,
-                              const ColorMask* colors) {
+                              const ColorMask* colors, bool target_only) {
     const float rx = s.reference_x < 0 ? width * .5f : s.reference_x,
                 ry = s.reference_y < 0 ? height * .5f : s.reference_y;
     auto point = [&](const Detection& d) {
@@ -308,6 +308,13 @@ Correction Controller::update(const std::vector<Detection>& ds, int width, int h
     }
     if (s.color.mode == 2 && have_colors)
         color_aim = colors->highest(*best, rx, ry, radius, s.color);
+    auto [x, y] = point(*best);
+    if (color_aim) {
+        x = color_aim->x;
+        y = color_aim->y;
+    }
+    if (target_only)
+        return {0, 0, *best, x, y};
     bool same = previous_ && matches(*previous_, *best) &&
                 (!nearby || (previous_base_ && base && matches(*previous_base_, *base)));
     if (!same) {
@@ -316,11 +323,6 @@ Correction Controller::update(const std::vector<Detection>& ds, int width, int h
     previous_base_ = base ? std::optional<Detection>(*base) : std::nullopt;
     if (!acquired_)
         acquired_ = now;
-    auto [x, y] = point(*best);
-    if (color_aim) {
-        x = color_aim->x;
-        y = color_aim->y;
-    }
     if (s.tracking.prediction) {
         auto predicted = predictor_.update(x, y, capture_ns ? capture_ns : now, s.tracking);
         x = std::clamp(predicted.first, 0.f, float(width));

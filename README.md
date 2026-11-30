@@ -13,6 +13,7 @@ desktop interface; Linux supports both the desktop interface and command-line op
 - Remember settings for each model and restore saved profiles.
 - Adjust detection, tracking and movement while viewing a separate, resizable preview window.
 - Calibrate desktop/view movement and run one ordered Pi move, click, and return operation.
+- Practice Flick Aim or Silent Aim on a calibrated offline target with one mouse tap.
 - Prefer a detection class globally or only near the normally selected target.
 - Target an HSV color directly, or use color inside a model box to refine aiming.
 - Try the interface and run automated checks without a physical device.
@@ -58,6 +59,7 @@ in Connections. Existing saved settings migrate automatically on first launch.
 The interface includes continuous tracking, timed auto trigger and spray, configurable
 preview overlays, Aimmy config import, model-switch shortcuts, and local frame collection.
 See the [feature guide](docs/technical/AIMMY_FEATURES.md) for setup and compatibility.
+See [discrete aim modes](docs/technical/MOVE_ACTION_RETURN.md#flick-aim-and-silent-aim) for offline training setup.
 
 ![Receiver settings navigation and targeting controls](docs/images/interface.png)
 

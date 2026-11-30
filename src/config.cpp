@@ -23,6 +23,9 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationRecord, version, cont
                                                 poll_us)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ReturnActionSettings, enabled, verified_target, button,
                                                 settle_ms, press_ms, return_delay_ms)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(FlickSettings, mode, button, duration_ms, max_counts,
+                                                cooldown_ms, settle_ms, press_ms, return_delay_ms,
+                                                verified_target)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ColorSettings, mode, min_h, max_h, min_s, max_s, min_v, max_v,
                                                 offset_x, offset_y, preview)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ClassPreferenceSettings, class_id, class_name, mode,
@@ -53,13 +56,23 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
     secondary_button, inference_backend, omni_python, omni_source, omni_device, omni_worker,
     selected_class_names, inference_fps, tensorrt_pipeline, auto_size, constant_tracking, cursor_check,
     trigger, visual, ui, collection, frame_source, capture_output, class_preference, color, calibration,
-    return_action)
+    return_action, flick)
 void validate(const Settings& s) {
     validate_calibration(s.calibration);
     const auto& ra = s.return_action;
     if (ra.button < 1 || ra.button > 8 || ra.settle_ms < 0 || ra.settle_ms > 1000 || ra.press_ms < 1 ||
         ra.press_ms > 1000 || ra.return_delay_ms < 0 || ra.return_delay_ms > 1000)
         throw std::runtime_error("Move and return timing is invalid");
+    const auto& flick = s.flick;
+    if (flick.mode < AimMode::tracking || flick.mode > AimMode::silent || flick.button < 1 ||
+        flick.button > 8 || (flick.mode == AimMode::silent && flick.button == 1) || flick.duration_ms < 0 ||
+        flick.duration_ms > int(move_protocol::max_flick_us / 1000) || flick.max_counts < 1 ||
+        flick.max_counts > 32767 || flick.cooldown_ms < 0 || flick.cooldown_ms > 5000 ||
+        flick.settle_ms < 0 || flick.settle_ms > 1000 || flick.press_ms < 1 || flick.press_ms > 1000 ||
+        flick.return_delay_ms < 0 || flick.return_delay_ms > 1000)
+        throw std::runtime_error("Invalid flick activation, timing, or count limit");
+    if (flick.mode != AimMode::tracking && s.mouse_backend != 0)
+        throw std::runtime_error("Flick Aim and Silent Aim require Pi UDP output");
     if (s.frame_source != "udp" && s.frame_source != "local")
         throw std::runtime_error("Frame source must be udp or local");
     if (s.capture_output < 0 || s.capture_output > 1024)
