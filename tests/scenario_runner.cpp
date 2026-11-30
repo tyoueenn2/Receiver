@@ -29,6 +29,7 @@ json snapshot(App& app) {
             {"classes", s.model_classes},
             {"settings", settings_json(app.settings())},
             {"inferred", s.inferred},
+            {"detection_frames", s.detection_frames},
             {"completed", s.network.completed},
             {"invalid", s.network.invalid},
             {"stale", s.stale},

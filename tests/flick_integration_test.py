@@ -46,16 +46,25 @@ def run(executable, root):
         pi.physical = mask
         control.wait(lambda s: s['physical'] == mask, f'Physical mask {mask} was not reported')
 
-    def tap():
+    def wait_for_detection():
+        # Total inference can include work started in the previous settings epoch.
+        # Wait for a newly published result before releasing a tap that needs a valid target.
+        control.wait(lambda s: s['synchronized'], 'No synchronized frame clock')
+        before = state()['detection_frames']
+        control.wait(lambda s: s['synchronized'] and s['detection_frames'] > before,
+                     'No newly published detection')
+
+    def tap(*, fresh=True):
         button(8)
+        if fresh:
+            wait_for_detection()
         released = time.perf_counter_ns()
         button(0)
         return released
 
     def arm():
-        before = state()['inferred']
         assert control.request('arm', enabled=True)['ok']
-        control.wait(lambda s: s['inferred'] >= before + 2, 'No post-arm detections')
+        wait_for_detection()
 
     def completed(previous, status=3):
         return control.wait(lambda s: s['move_command'] > previous and not s['move_active'] and
@@ -91,6 +100,7 @@ def run(executable, root):
         button(8)
         time.sleep(.06)
         assert not pi.transactions.requests
+        wait_for_detection()
         released = time.perf_counter_ns()
         button(0)
         flick = completed(0)
@@ -140,7 +150,7 @@ def run(executable, root):
 
         sender.paused = True
         time.sleep(.27)
-        tap()
+        tap(fresh=False)
         control.wait(lambda s: 'No fresh detection' in s['flick_status'], 'Stale target was not rejected')
         assert len(pi.transactions.requests) == 10
         sender.paused = False
