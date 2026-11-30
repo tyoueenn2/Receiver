@@ -399,7 +399,7 @@ void App::receive_loop() {
                     bool restarted = false;
                     if (next != session || from != peer) {
                         restarted = session != 0;
-                        if (session)
+                        if (session && session != next)
                             retired[retire_at++ % retired.size()] = session;
                         session = next;
                         peer = from;

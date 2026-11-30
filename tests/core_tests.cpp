@@ -226,10 +226,20 @@ int main() {
         CHECK(clock.observe(1'000'000'000, 1'101'000'000, 1'101'100'000, 1'002'100'000));
         auto age = clock.age_upper(1'105'000'000, 1'010'000'000);
         CHECK(age && *age >= 6'000'000 && *age < 7'000'000);
+        CHECK(!clock.age_upper(-1, 1'010'000'000));
         CHECK(!clock.observe(100, 50, 49, 200));
         CHECK(!clock.age_upper(100, 5'000'000'000));
         clock.reset();
         CHECK(!clock.age_upper(100, 200));
+        // Large sender/receiver clock offsets still need nanosecond precision on MSVC,
+        // where long double has the same precision as double.
+        constexpr auto last_ns = std::numeric_limits<int64_t>::max();
+        CHECK(clock.observe(1, last_ns, last_ns, 1));
+        CHECK(clock.age_upper(last_ns, 1) == 100'000);
+        CHECK(clock.age_upper(100000, 1) == last_ns);
+        CHECK(!clock.age_upper(99999, 1));
+        CHECK(clock.observe(last_ns, 1, 1, last_ns));
+        CHECK(clock.age_upper(1, last_ns) == 100'000);
         TelemetryGate gate;
         gate.reset(7);
         gate.issue(100, 1'000'000);
