@@ -949,7 +949,7 @@ void App::pi_loop() {
     uint64_t token = random_id(), last_result = 0, last_epoch = 0, sent_revision = 0;
     uint32_t sequence = uint32_t(random_id());
     int64_t renewal = 0, last_snapshot = 0, last_capability = 0;
-    uint64_t capability_token = 0, flick_capability_token = 0;
+    std::array<uint64_t, 3> capability_tokens{};
     bool have_sent_revision = false;
     std::unique_ptr<LocalMouse> local_mouse;
     std::unique_ptr<MakcuMouse> makcu_mouse;
@@ -1070,25 +1070,29 @@ void App::pi_loop() {
             arm(false);
 #endif
         if (pi_udp) {
-            bool want_capabilities, want_flick, have_flick;
+            bool want_capabilities, want_flick, want_steps, have_flick, have_steps;
             {
                 std::lock_guard lock(mutex_);
                 want_flick = settings_.flick.mode != AimMode::tracking;
-                have_flick = move_capabilities_.flick && now - capabilities_at_ < 500'000'000;
+                want_steps = want_flick && settings_.flick.step_px > 0;
+                const bool caps_fresh = now - capabilities_at_ < 500'000'000;
+                have_flick = caps_fresh && move_capabilities_.flick();
+                have_steps = caps_fresh && move_capabilities_.pixel_steps();
                 want_capabilities = calibration_state_.running || settings_.return_action.enabled ||
                                     settings_.calibration.verified || calibration_only_ || want_flick;
             }
             if (want_capabilities && !shutdown_deadline && now - last_capability >= 100'000'000) {
-                if (!want_flick || !have_flick) {
-                    capability_token = ++token;
-                    socket.send(move_protocol::query(client, capability_token), pi);
-                }
-                if (want_flick) {
-                    flick_capability_token = ++token;
-                    socket.send(move_protocol::query(client, flick_capability_token, true), pi);
-                } else {
-                    flick_capability_token = 0;
-                }
+                using move_protocol::Feature;
+                auto request_capability = [&](Feature feature) {
+                    capability_tokens[size_t(feature)] = ++token;
+                    socket.send(move_protocol::query(client, token, feature), pi);
+                };
+                if (!want_flick || !have_flick)
+                    request_capability(Feature::move);
+                if (want_flick && (!want_steps || !have_steps))
+                    request_capability(Feature::flick);
+                if (want_steps)
+                    request_capability(Feature::pixel_steps);
                 last_capability = now;
             }
             bool need_motion;
@@ -1279,11 +1283,10 @@ void App::pi_loop() {
                 move_protocol::Capabilities caps;
                 if (move_protocol::parse_capabilities(bytes.data(), size_t(n), caps) &&
                     caps.session == client &&
-                    caps.token == (caps.flick ? flick_capability_token : capability_token)) {
+                    caps.token == capability_tokens[size_t(caps.feature)]) {
                     std::lock_guard lock(mutex_);
-                    if (!caps.flick && move_capabilities_.flick && caps.epoch == move_capabilities_.epoch &&
-                        caps.generation == move_capabilities_.generation)
-                        caps.flick = true;
+                    if (caps.epoch == move_capabilities_.epoch && caps.generation == move_capabilities_.generation)
+                        caps.feature = std::max(caps.feature, move_capabilities_.feature);
                     move_capabilities_ = caps;
                     capabilities_at_ = now;
                     cv_.notify_all();
@@ -1494,7 +1497,7 @@ void App::pi_loop() {
                     calibration_state_.error = "Move command timed out";
                 } else if (now >= move_next_send_) {
                     auto packet = move_protocol::packet(*move_request_);
-                    socket.send(packet, pi);
+                    socket.send({packet.data(), packet.size()}, pi);
                     // The proxy drives all stages. After admission a retry acts as a lease renewal.
                     const bool executing = move_request_->flick() &&
                         move_request_->operation == move_protocol::Operation::Execute &&
@@ -1600,10 +1603,11 @@ void App::pi_loop() {
         stats_.active = active;
         if (aim_mode != AimMode::tracking) {
             stats_.assist_strength = 0;
-            const bool supported = move_capabilities_.ready && move_capabilities_.flick &&
+            const bool supported = move_capabilities_.ready && move_capabilities_.flick() &&
                 now - capabilities_at_ < 500'000'000 && gate.state.kind == Telemetry::Kind::upt3 &&
                 gate.state.server == move_capabilities_.epoch &&
                 gate.state.motion_generation == move_capabilities_.generation;
+            const bool steps_supported = !settings_.flick.step_px || move_capabilities_.pixel_steps();
             const bool silent = aim_mode == AimMode::silent;
             const auto buttons = move_capabilities_.buttons;
             const bool buttons_supported = (buttons & (1u << (settings_.flick.button - 1))) &&
@@ -1613,10 +1617,11 @@ void App::pi_loop() {
                             : !sender_ok          ? "Waiting for fresh capture"
                             : !input_ok           ? "Waiting for fresh mouse input"
                             : !supported          ? "Waiting for a Pi with timed flick support"
+                            : !steps_supported    ? "Waiting for a Pi with flick step support"
                             : !buttons_supported  ? "Select a flick button supported by the Pi mouse"
                             : now < flick_ready_at ? "Flick cooldown"
                                                     : "Armed - tap the flick button";
-            if (flick_tap != epoch_ || !stats_.armed || !sender_ok || !input_ok || !supported ||
+            if (flick_tap != epoch_ || !stats_.armed || !sender_ok || !input_ok || !supported || !steps_supported ||
                 !buttons_supported || have_error || proxy_error || protocol_error || gate.state.physical ||
                 now < flick_ready_at)
                 continue;

@@ -30,7 +30,7 @@ int main() {
         Settings settings;
         settings.calibration = record;
         settings.return_action.enabled = true;
-        settings.flick = {AimMode::silent, 5, 20, 128, 500, 4, 20, 3, true};
+        settings.flick = {AimMode::silent, 5, 20, 128, 500, 4, 20, 3, true, 7};
         auto path = temporary.path / "calibration.json";
         save_settings(settings, path.string());
         auto restored = load_settings(path.string());
@@ -38,11 +38,15 @@ int main() {
               restored.return_action.enabled);
         CHECK(restored.flick == settings.flick);
         CHECK(settings_from_json(nlohmann::json::object()).flick.mode == AimMode::tracking);
+        CHECK(settings_from_json({{"flick", {{"mode", 1}}}}).flick.step_px == 0);
         auto invalid_flick = restored;
         invalid_flick.flick.button = 1;
         test::rejects([&] { validate(invalid_flick); });
         invalid_flick = restored;
         invalid_flick.flick.duration_ms = 201;
+        test::rejects([&] { validate(invalid_flick); });
+        invalid_flick = restored;
+        invalid_flick.flick.step_px = -1;
         test::rejects([&] { validate(invalid_flick); });
         invalid_flick = restored;
         invalid_flick.mouse_backend = 1;
@@ -80,6 +84,16 @@ int main() {
         CHECK(!move_protocol::parse(wire.data(), wire.size(), decoded));
         wire[7] = 1;
         CHECK(move_protocol::parse(wire.data(), wire.size(), decoded) && !decoded.stays_at_target());
+        request.step_fraction = 0x66666666; // 2/5, followed by a shorter last step.
+        wire = move_protocol::packet(request);
+        CHECK(wire.size() == 84 && wire[4] == 2 && wire[80] == 0x66 && wire[83] == 0x66);
+        CHECK(move_protocol::parse(wire.data(), wire.size(), decoded) && decoded.pixel_steps() == 3);
+        CHECK(decoded.step_position(-17, 1) == -7 && decoded.step_position(-17, 2) == -14 &&
+              decoded.step_position(-17, 3) == -17);
+        CHECK(!move_protocol::parse(wire.data(), 80, decoded));
+        request.step_fraction = 1;
+        wire = move_protocol::packet(request);
+        CHECK(!move_protocol::parse(wire.data(), wire.size(), decoded));
         move_protocol::Ack ack;
         ack.session = 1;
         ack.command = 2;

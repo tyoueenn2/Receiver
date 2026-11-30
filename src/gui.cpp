@@ -68,7 +68,7 @@ constexpr PageInfo settings_pages[] = {
     {Page::activation, "activation", "Activation", "ASSISTANCE",
      "Choose when assistance runs and when it should pause.",
      "aim keybind primary secondary button constant tracking continuous cursor frame age stop safety "
-     "maximum flick silent duration cooldown displacement training"},
+     "maximum flick silent duration cooldown displacement training step size pixels"},
     {Page::targeting, "targeting", "Targeting", "ASSISTANCE",
      "Choose what to follow, where to aim, and how to track moving targets.",
      "hsv color hybrid detection confidence class preference preferred head player proximity distance type "
@@ -1363,6 +1363,11 @@ int run_gui(const std::string& options) {
                     changed = true;
                 }
                 changed |= slider_int("Movement duration", &flick.duration_ms, 0, 200, "%d ms");
+                if (number_input("Flick step size (px)", &flick.step_px, 1, 10)) {
+                    flick.step_px = std::clamp(flick.step_px, 0, receiver::FlickSettings::max_step_px);
+                    changed = true;
+                }
+                hint("0 uses automatic spacing.");
                 changed |= slider_int("Maximum displacement", &flick.max_counts, 1, 32767, "%d counts");
                 changed |= slider_int("Cooldown", &flick.cooldown_ms, 0, 5000, "%d ms");
                 if (silent) {
@@ -1381,6 +1386,8 @@ int run_gui(const std::string& options) {
                     hint(calibration_status.error.c_str());
                 if (stats.running && !calibration_status.flick_supported)
                     hint("Waiting for a proxy with timed flick support.");
+                else if (stats.running && flick.step_px && !calibration_status.flick_steps_supported)
+                    hint("Waiting for a proxy with pixel step support.");
                 if (!settings.calibration.verified && ImGui::Button("Open calibration settings"))
                     go_to(Page::movement);
             } else {

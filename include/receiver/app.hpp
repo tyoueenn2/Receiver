@@ -95,7 +95,8 @@ class App {
     bool action_latched_ = false;
     std::optional<std::pair<double, double>> move_target_, move_origin_;
     int64_t move_completed_at_ = 0;
-    uint64_t submit_move_locked(int dx, int dy, int button, bool midpoint, uint64_t expires_ns = 0);
+    uint64_t submit_move_locked(int dx, int dy, int button, bool midpoint, uint64_t expires_ns = 0,
+                                uint32_t step_fraction = 0);
     void submit_target_locked(const Result& result, const Correction& target, int button, bool midpoint,
                               int64_t now, uint64_t expires_ns = 0);
     void calibration_loop(int context, bool verify);

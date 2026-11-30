@@ -25,7 +25,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ReturnActionSettings, enabled, v
                                                 settle_ms, press_ms, return_delay_ms)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(FlickSettings, mode, button, duration_ms, max_counts,
                                                 cooldown_ms, settle_ms, press_ms, return_delay_ms,
-                                                verified_target)
+                                                verified_target, step_px)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ColorSettings, mode, min_h, max_h, min_s, max_s, min_v, max_v,
                                                 offset_x, offset_y, preview)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ClassPreferenceSettings, class_id, class_name, mode,
@@ -69,7 +69,8 @@ void validate(const Settings& s) {
         flick.duration_ms > int(move_protocol::max_flick_us / 1000) || flick.max_counts < 1 ||
         flick.max_counts > 32767 || flick.cooldown_ms < 0 || flick.cooldown_ms > 5000 ||
         flick.settle_ms < 0 || flick.settle_ms > 1000 || flick.press_ms < 1 || flick.press_ms > 1000 ||
-        flick.return_delay_ms < 0 || flick.return_delay_ms > 1000)
+        flick.return_delay_ms < 0 || flick.return_delay_ms > 1000 || flick.step_px < 0 ||
+        flick.step_px > FlickSettings::max_step_px)
         throw std::runtime_error("Invalid flick activation, timing, or count limit");
     if (flick.mode != AimMode::tracking && s.mouse_backend != 0)
         throw std::runtime_error("Flick Aim and Silent Aim require Pi UDP output");

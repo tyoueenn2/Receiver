@@ -26,7 +26,8 @@ CalibrationStatus App::calibration_status() const {
     std::lock_guard lock(mutex_);
     auto status = calibration_state_;
     status.supported = move_capabilities_.ready && now_ns() - capabilities_at_ < 500'000'000;
-    status.flick_supported = status.supported && move_capabilities_.flick;
+    status.flick_supported = status.supported && move_capabilities_.flick();
+    status.flick_steps_supported = status.supported && move_capabilities_.pixel_steps();
     status.desktop_feedback = cursor_sample_.valid() && now_ns() - cursor_received_ < 100'000'000;
     status.operation_active = move_request_ && !move_protocol::terminal(move_result_.status);
     if (!status.running && status.error.empty())
@@ -57,14 +58,17 @@ void App::cancel_move_locked() {
     move_origin_.reset();
     cv_.notify_all();
 }
-uint64_t App::submit_move_locked(int dx, int dy, int button, bool midpoint, uint64_t expires_ns) {
+uint64_t App::submit_move_locked(int dx, int dy, int button, bool midpoint, uint64_t expires_ns,
+                                 uint32_t step_fraction) {
     if (stop_ || settings_.mouse_backend != 0 || !stats_.pi_ready || !move_capabilities_.ready ||
         now_ns() - capabilities_at_ > 500'000'000)
         throw std::runtime_error("Requires a ready Pi with move and return support");
     if (move_request_ && !move_protocol::terminal(move_result_.status))
         throw std::runtime_error("A move and return operation is already pending");
-    if (expires_ns && !move_capabilities_.flick)
+    if (expires_ns && !move_capabilities_.flick())
         throw std::runtime_error("The Pi must advertise timed flick support");
+    if (step_fraction && !move_capabilities_.pixel_steps())
+        throw std::runtime_error("The Pi must advertise flick step support");
     auto state = injected_.snapshot();
     if (state.mask || state.release_barrier ||
         (button ? (stats_.physical & (1u << (button - 1))) : stats_.physical) ||
@@ -83,6 +87,7 @@ uint64_t App::submit_move_locked(int dx, int dy, int button, bool midpoint, uint
         r.flags |= move_protocol::timed_flick;
         r.duration_us = uint32_t(settings_.flick.duration_ms) * 1000;
         r.expires_ns = expires_ns;
+        r.step_fraction = step_fraction;
     }
     const auto& flick = settings_.flick;
     const auto& action = settings_.return_action;
@@ -139,7 +144,18 @@ void App::submit_target_locked(const Result& result, const Correction& target, i
     const auto [x, y] = calibrated_counts(record, dx, dy);
     if (expires_ns && std::hypot(x, y) > settings_.flick.max_counts)
         throw std::runtime_error("Target exceeds the maximum flick displacement");
-    submit_move_locked(x, y, button, midpoint, expires_ns);
+    uint32_t step_fraction = 0;
+    if (expires_ns && settings_.flick.step_px) {
+        const double step = settings_.flick.step_px;
+        // Pace the calibrated endpoint, including the final HID count rounding.
+        const double distance = std::hypot(record.xx * x + record.xy * y, record.yx * x + record.yy * y);
+        if (distance > step * move_protocol::max_pixel_steps)
+            throw std::runtime_error("Flick path needs too many steps; increase the step size");
+        const double fraction = step / std::max(step, distance);
+        // Round up so an exact pixel multiple doesn't produce an extra near-zero step.
+        step_fraction = uint32_t(std::ceil(fraction * move_protocol::full_progress));
+    }
+    submit_move_locked(x, y, button, midpoint, expires_ns, step_fraction);
     if (record.context == 0 && (!expires_ns || button)) {
         move_origin_ = std::pair<double, double>{cursor_sample_.x, cursor_sample_.y};
         if (midpoint)

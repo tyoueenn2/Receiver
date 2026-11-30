@@ -179,6 +179,36 @@ def run(executable, root):
         recovered = completed(command)
         assert recovered['move_residual'] == [0, 0] and len(pi.transactions.clicks) == 10
 
+        command = recovered['move_command']
+        pi.transactions.pixel_steps_supported = False
+        configure(flick=dict(mode=1, step_px=7))
+        arm()
+        tap()
+        assert not state()['flick_steps_supported'] and state()['move_command'] == command
+        pi.transactions.pixel_steps_supported = True
+        control.wait(lambda s: s['flick_steps_supported'], 'Pixel step capability was not detected')
+
+        position = pi.transactions.position
+        tap()
+        stepped = completed(command)
+        command = stepped['move_command']
+        # The signed cross-axis fixture maps (7, 4) counts to (16, -8) pixels.
+        expected = [(3, 2), (2, 1), (2, 1)]
+        assert [(x, y) for id_, x, y in pi.transactions.outward_steps if id_ == command] == expected
+        assert pi.transactions.position == (position[0] + 7, position[1] + 4)
+        assert stepped['move_residual'] == [7, 4] and len(pi.transactions.clicks) == 10
+
+        configure(flick=dict(mode=2, press_ms=10))
+        arm()
+        position = pi.transactions.position
+        tap()
+        stepped = completed(command)
+        command = stepped['move_command']
+        assert [(x, y) for id_, x, y in pi.transactions.outward_steps if id_ == command] == expected
+        assert pi.transactions.clicks[-1] == (command, (position[0] + 7, position[1] + 4))
+        assert stepped['move_residual'] == [0, 0] and pi.transactions.position == position
+        assert len(pi.transactions.clicks) == 11
+
         configure(flick=dict(mode=0), return_action=dict(enabled=False), trigger=dict(enabled=False))
         arm()
         control.wait(lambda s: s['active'] and s['sent'] > 0, 'Continuous tracking did not resume')

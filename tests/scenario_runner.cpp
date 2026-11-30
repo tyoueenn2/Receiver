@@ -39,6 +39,7 @@ json snapshot(App& app) {
             {"trigger_status", s.trigger_status},
             {"flick_status", s.flick_status},
             {"flick_supported", calibration.flick_supported},
+            {"flick_steps_supported", calibration.flick_steps_supported},
             {"move_active", calibration.operation_active},
             {"move_command", move.command},
             {"move_status", uint8_t(move.status)},

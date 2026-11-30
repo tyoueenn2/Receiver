@@ -28,7 +28,7 @@ struct ViewDisplacement {
 };
 struct CalibrationStatus {
     bool running = false, supported = false, desktop_feedback = false, operation_active = false;
-    bool flick_supported = false;
+    bool flick_supported = false, flick_steps_supported = false;
     int completed = 0, total = 0;
     uint64_t revision = 0;
     std::string message = "Not calibrated", error, operation;

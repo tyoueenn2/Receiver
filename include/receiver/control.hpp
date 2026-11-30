@@ -92,10 +92,12 @@ struct TriggerSettings {
 };
 enum class AimMode { tracking, flick, silent };
 struct FlickSettings {
+    static constexpr int max_step_px = 4096;
     AimMode mode = AimMode::tracking;
     int button = 4, duration_ms = 12, max_counts = 256, cooldown_ms = 200;
     int settle_ms = 2, press_ms = 10, return_delay_ms = 0;
     bool verified_target = false;
+    int step_px = 0; // Zero uses automatic spacing.
     bool operator==(const FlickSettings&) const = default;
 };
 struct VisualSettings {
