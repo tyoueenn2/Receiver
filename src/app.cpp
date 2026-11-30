@@ -430,8 +430,10 @@ void App::receive_loop() {
                         preview_ = {};
                         stats_.video_complete_ns = 0;
                         ++epoch_;
-                        if (restarted)
+                        if (restarted) {
+                            cancel_move_locked();
                             injected_.release_all(ReleaseReason::sender_restart, true);
+                        }
                     }
                     last_hello = now;
                     sender_seen_ = now;
@@ -511,6 +513,7 @@ void App::receive_loop() {
             stats_.active = false;
             ++epoch_;
             result_.reset();
+            cancel_move_locked();
             injected_.release_all(ReleaseReason::sender_loss, true);
             sender_lost = true;
         }
@@ -1533,8 +1536,8 @@ void App::pi_loop() {
         const bool exclusive =
             calibration_state_.running || (move_request_ && !move_protocol::terminal(move_result_.status));
         const auto aim_mode = settings_.flick.mode;
-        const bool use_curve = aim_mode == AimMode::tracking && !calibration_only_ && !settings_.return_action.enabled &&
-                               settings_.humanization.uses_abcurves();
+        const bool use_curve = aim_mode == AimMode::tracking && !calibration_only_ &&
+                               !settings_.return_action.enabled && settings_.humanization.uses_abcurves();
         const bool use_trajectory = use_curve && settings_.humanization.uses_abcurves_trajectory();
         const bool motion_ok = use_trajectory || !settings_.direction.enabled || stats_.motion_available;
         const bool use_hand_history = use_curve && pi_udp;
@@ -1558,9 +1561,9 @@ void App::pi_loop() {
                                  : !curve_state.ready         ? "Loading ABCurves"
                                  : !have_history              ? "Waiting for Pi physical report history"
                                                               : "ABCurves ready";
-        bool active = aim_mode == AimMode::tracking && !exclusive && !calibration_only_ && stats_.armed && !stats_.model_loading &&
-                      !stats_.benchmarking && !proxy_error && sender_ok && input_ok && motion_ok &&
-                      cursor_ok && activation_held(gate.state.physical, settings_);
+        bool active = aim_mode == AimMode::tracking && !exclusive && !calibration_only_ && stats_.armed &&
+                      !stats_.model_loading && !stats_.benchmarking && !proxy_error && sender_ok && input_ok &&
+                      motion_ok && cursor_ok && activation_held(gate.state.physical, settings_);
         if (active && can_request_history) {
             if (now >= history_due) {
                 const auto query_token = ++token;
@@ -1601,15 +1604,21 @@ void App::pi_loop() {
                 now - capabilities_at_ < 500'000'000 && gate.state.kind == Telemetry::Kind::upt3 &&
                 gate.state.server == move_capabilities_.epoch &&
                 gate.state.motion_generation == move_capabilities_.generation;
+            const bool silent = aim_mode == AimMode::silent;
+            const auto buttons = move_capabilities_.buttons;
+            const bool buttons_supported = (buttons & (1u << (settings_.flick.button - 1))) &&
+                                           (!silent || (buttons & 1));
             stats_.status = !stats_.error.empty() ? "Error - stop and restart"
                             : !stats_.armed       ? "Disarmed"
                             : !sender_ok          ? "Waiting for fresh capture"
                             : !input_ok           ? "Waiting for fresh mouse input"
                             : !supported          ? "Waiting for a Pi with timed flick support"
+                            : !buttons_supported  ? "Select a flick button supported by the Pi mouse"
                             : now < flick_ready_at ? "Flick cooldown"
                                                     : "Armed - tap the flick button";
-            if (flick_tap != epoch_ || !stats_.armed || !sender_ok || !input_ok || !supported || have_error ||
-                proxy_error || protocol_error || gate.state.physical || now < flick_ready_at)
+            if (flick_tap != epoch_ || !stats_.armed || !sender_ok || !input_ok || !supported ||
+                !buttons_supported || have_error || proxy_error || protocol_error || gate.state.physical ||
+                now < flick_ready_at)
                 continue;
             const auto max_age_ns = int64_t(settings_.max_age_ms) * 1'000'000;
             const auto deadline = result_ && result_->deadline && result_->epoch == epoch_
@@ -1629,12 +1638,16 @@ void App::pi_loop() {
             // The telemetry snapshot was taken before we received it. This is a conservative
             // proxy-clock deadline and remains valid even if an Execute is delayed or retried.
             const auto remaining = uint64_t(deadline - telemetry_received);
-            if (now_ns() >= deadline || gate.state.sample_ns > UINT64_MAX - remaining) {
+            const auto selected_at = now_ns();
+            if (selected_at >= deadline || gate.state.sample_ns > UINT64_MAX - remaining) {
                 stats_.flick_status = "Detection expired before submission";
                 continue;
             }
+            if (!input_fresh(selected_at)) {
+                stats_.flick_status = "Mouse telemetry expired before submission";
+                continue;
+            }
             try {
-                const bool silent = aim_mode == AimMode::silent;
                 submit_target_locked(r, target, silent ? 1 : 0,
                                      silent && settings_.flick.verified_target, now,
                                      gate.state.sample_ns + remaining);

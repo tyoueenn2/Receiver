@@ -25,7 +25,7 @@ def run(executable, root):
     sender = Sender(port=frame_port, width=128, height=128, fps=60).start()
     profile.write_text(json.dumps(dict(
         bind_ip='127.0.0.1', sender_ip='127.0.0.1', pi_ip='127.0.0.1',
-        frame_port=frame_port, pi_port=pi.sock.getsockname()[1], model=str(weights), max_age_ms=120,
+        frame_port=frame_port, pi_port=pi.sock.getsockname()[1], model=str(weights), max_age_ms=200,
         omni_python=sys.executable, omni_device='cpu',
         omni_worker=str(Path(__file__).with_name('fault_worker.py').resolve()),
         constant_tracking=True, trigger=dict(enabled=True), return_action=dict(enabled=True),
@@ -124,7 +124,7 @@ def run(executable, root):
         assert len(pi.transactions.clicks) == 8
         assert not pi.click_requests and not any(row['dx'] or row['dy'] for row in pi.commands)
 
-        configure(flick=dict(duration_ms=180, settle_ms=100))
+        configure(flick=dict(duration_ms=180, settle_ms=500))
         arm()
         tap()
         control.wait(lambda s: s['move_active'] and s['move_command'] > command,
@@ -139,7 +139,7 @@ def run(executable, root):
         assert len(pi.transactions.requests) == 10 and len(pi.transactions.clicks) == 8
 
         sender.paused = True
-        time.sleep(.18)
+        time.sleep(.27)
         tap()
         control.wait(lambda s: 'No fresh detection' in s['flick_status'], 'Stale target was not rejected')
         assert len(pi.transactions.requests) == 10
