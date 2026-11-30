@@ -2,6 +2,9 @@ name: Receiver checks
 on:
   push:
   pull_request:
+  merge_group:
+  schedule:
+    - cron: '15 4 * * 1'
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,7 +31,7 @@ jobs:
       - name: Run GUI, preview and core regression tests
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
-        run: ctest --preset linux-gui --output-junit linux-gui.xml
+        run: ctest --preset linux-gui --no-tests=error --output-junit linux-gui.xml
       - name: Run checks through the interface diagnostics runner
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -74,6 +77,7 @@ jobs:
       - name: Calibration math, protocol and simulated action scenarios
         run: ctest --test-dir build/calibration -C Release --output-on-failure --no-tests=error -R '^receiver_(calibration|calibration_pipeline|injection)$' --output-junit calibration.xml
       - name: Repeat calibration and verified-click lifecycle
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
         run: ctest --test-dir build/calibration -C Release --output-on-failure --no-tests=error --repeat until-fail:3 -R '^receiver_calibration_pipeline$' --output-junit calibration-stress.xml
       - name: Keep calibration diagnostics even on failure
         if: always()
@@ -142,18 +146,19 @@ jobs:
       - name: Unit, process, network and GUI checks
         run: ctest --test-dir build/ci -C ${{ matrix.configuration }} --output-on-failure --no-tests=error --output-junit junit.xml
       - name: Repeat Debug calibration with concurrent sender heartbeats
-        if: matrix.configuration == 'Debug'
+        if: matrix.configuration == 'Debug' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
         run: ctest --test-dir build/ci -C ${{ matrix.configuration }} --output-on-failure --no-tests=error --repeat until-fail:10 -R '^receiver_calibration_pipeline$' --output-junit calibration-heartbeat-stress.xml
       - name: Repeat Windows network and synthetic-input process lifecycle
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
         run: ctest --test-dir build/ci -C ${{ matrix.configuration }} --output-on-failure --no-tests=error --repeat until-fail:10 -R '^receiver_(network_pipeline|process_capture)$' --output-junit network-process-stress.xml
       - name: Repeat reload, settings and preference pipeline stress checks
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
         run: ctest --test-dir build/ci -C ${{ matrix.configuration }} --output-on-failure --no-tests=error --repeat until-fail:20 -R "receiver_sender_sync|receiver_workflows|receiver_reliability|receiver_class_preference_pipeline|receiver_color_pipeline" --output-junit stress.xml
       - name: Repeat Windows worker cleanup regression
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
         run: ctest --test-dir build/ci -C ${{ matrix.configuration }} --output-on-failure --no-tests=error --repeat until-fail:3 -R "^receiver_model_faults$" --output-junit worker-cleanup.xml
       - name: Repeat separate preview window lifecycle
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
         run: ctest --test-dir build/ci -C ${{ matrix.configuration }} --output-on-failure --no-tests=error --repeat until-fail:3 -R "^receiver_gui_preview$" --output-junit preview-lifecycle.xml
       - name: Build and test extracted release package
         if: matrix.configuration == 'Release'
@@ -196,7 +201,9 @@ jobs:
       - run: cmake -S . -B build/sanitized -DCMAKE_BUILD_TYPE=Debug -DRECEIVER_GUI=OFF -DRECEIVER_TENSORRT=OFF -DRECEIVER_SANITIZERS=ON -DRECEIVER_INTEGRATION_TESTS=ON
       - run: cmake --build build/sanitized --parallel 2
       - run: ctest --test-dir build/sanitized --output-on-failure --no-tests=error --output-junit junit.xml
-      - run: ctest --test-dir build/sanitized --output-on-failure --no-tests=error --repeat until-fail:10 -R "receiver_sender_sync|receiver_workflows|receiver_reliability|receiver_class_preference_pipeline|receiver_color_pipeline" --output-junit stress.xml
+      - name: Repeat the sanitized workflow and network checks
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
+        run: ctest --test-dir build/sanitized --output-on-failure --no-tests=error --repeat until-fail:10 -R "receiver_sender_sync|receiver_workflows|receiver_reliability|receiver_class_preference_pipeline|receiver_color_pipeline" --output-junit stress.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -308,6 +315,21 @@ jobs:
         with:
           name: compiled-cuda-kernels
           path: build/cuda-check/*.ptx
+
+
+  required:
+    name: Receiver CI
+    if: always()
+    needs: [linux-gui, calibration, makcu, native, sanitizers, cpu-model, yolo-compatibility, cuda-compile]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every validation job to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<< "$RESULTS"
+          jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"
 
   release:
     name: Publish tested hardware-free packages on version tags

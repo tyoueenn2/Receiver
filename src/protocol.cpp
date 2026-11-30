@@ -175,14 +175,19 @@ bool ClockSync::observe(int64_t t0, int64_t t1, int64_t t2, int64_t t3) {
     return true;
 }
 std::optional<int64_t> ClockSync::age_upper(int64_t capture, int64_t now) const {
-    if (!synchronized(now))
+    if (capture < 0 || !synchronized(now))
         return {};
     // 200 ppm relative drift allowance + 0.1 ms timestamp margin.
     const auto margin = (now - updated_) / 5000 + 100'000;
-    long double age = static_cast<long double>(now) - capture + upper_ + margin;
-    if (age < 0 || age > std::numeric_limits<int64_t>::max())
+    const auto delta = now - capture; // Both timestamps are nonnegative.
+    constexpr auto max = std::numeric_limits<int64_t>::max();
+    constexpr auto min = std::numeric_limits<int64_t>::min();
+    if ((upper_ > 0 && delta > max - upper_) || (upper_ < 0 && delta < min - upper_))
         return {};
-    return int64_t(age);
+    const auto age = delta + upper_;
+    if (age < -margin || age > max - margin)
+        return {};
+    return age + margin;
 }
 std::array<uint8_t, 24> subscribe(uint64_t client, uint64_t token, SubscriptionVersion version) {
     std::array<uint8_t, 24> p{};

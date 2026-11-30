@@ -252,16 +252,33 @@ void synchronization() {
     peer.requests.clear();
     peer.expect(app, 320, "for the new sender session"); // Same endpoint, fresh sender session.
 
+    // A sender can retain its session across a source-port change. The second
+    // negotiation crosses the lease boundary and requires subsequent heartbeats.
+    Peer rebound(s.frame_port);
+    rebound.session = peer.session;
+    rebound.expect(app, 320, "after the sender port changed");
+    until(app, "repeated resolution on the rebound port", [&] {
+        rebound.poll();
+        return rebound.requests.size() >= 2;
+    });
+    rebound.frames = true;
+    until(app, "video after the sender port changed", [&] {
+        rebound.poll();
+        auto preview = app.preview();
+        return preview.frame && preview.frame->header.session == rebound.session &&
+               preview.frame->header.width == 320;
+    });
+
     app.stop();
     s = app.settings();
     app.start(s);
-    peer.requests.clear();
-    peer.expect(app, 320, "after restarting Receiver"); // The sender is still running.
+    rebound.requests.clear();
+    rebound.expect(app, 320, "after restarting Receiver"); // The sender is still running.
     s = app.settings();
     s.color.mode = 1;
     s.input_size = 64;
     app.configure(s);
-    peer.expect(app, 64, "in HSV-only mode");
+    rebound.expect(app, 64, "in HSV-only mode");
     CHECK(app.stats().error.empty() && !app.stats().armed);
     app.stop();
 }
@@ -314,12 +331,36 @@ void bounded_video_drain() {
     });
     app.stop();
 }
+
+void recover_from_bind_failure() {
+    Settings settings;
+    settings.bind_ip = settings.sender_ip = settings.pi_ip = "127.0.0.1";
+    auto pi_sink = bind_test_endpoints(settings);
+    App app([](const Settings&, const BackendProgress&, const BackendCancel&) {
+        return std::make_unique<FakeBackend>(160);
+    });
+    {
+        UdpSocket busy(settings.bind_ip, settings.frame_port);
+        app.start(settings);
+        until(app, "a reported video bind failure", [&] {
+            const auto stats = app.stats();
+            return !stats.running && stats.error.find("Cannot bind UDP") != std::string::npos;
+        });
+        CHECK(!app.stats().armed && !app.preview().frame);
+    }
+    app.start(settings);
+    Peer peer(settings.frame_port);
+    peer.expect(app, 160, "after the occupied port was released");
+    CHECK(app.stats().running && app.stats().error.empty());
+    app.stop();
+}
 } // namespace
 int main() {
     try {
         protocol_vectors();
         synchronization();
         bounded_video_drain();
+        recover_from_bind_failure();
         std::cout << test::checks << " sender synchronization checks passed\n";
         return 0;
     } catch (const std::exception& error) {

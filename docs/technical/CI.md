@@ -1,7 +1,9 @@
 # Checks without a device
 
-Every push, pull request and manual workflow run executes `.github/workflows/receiver.yml`.
-No job needs a Raspberry Pi, USB mouse, GPU or trained custom weights.
+Pushes, pull requests and merge queue runs execute the full hardware-free suite.
+The weekly schedule, manual runs and version tags also repeat the stress scenarios.
+The `Receiver CI` status requires every validation job to pass.
+The separate self-hosted GPU workflow still requires CUDA, TensorRT and a configured runner.
 
 | Check | What it verifies |
 | --- | --- |
@@ -103,3 +105,10 @@ and transport consistency rather than detection quality. The read-only mouse tes
 and Desktop Duplication checks may report a CTest skip when Windows has no
 accessible desktop; all other checks must pass. See
 [deployment validation](VALIDATION.md) for the remaining device checks.
+
+The Sender loopback tests keep the old port open while the current session moves
+to a new source port. They require continued crop negotiation beyond the lease
+interval and a complete frame through the rebound connection. An occupied video
+port must surface a startup error and allow the same App instance to start after
+the port is released. Clock unit tests use both signs of large offsets and check
+the signed nanosecond boundary under Windows and Linux compilers.
