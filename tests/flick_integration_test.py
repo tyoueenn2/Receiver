@@ -44,7 +44,8 @@ def run(executable, root):
 
     def button(mask):
         pi.physical = mask
-        control.wait(lambda s: s['physical'] == mask, f'Physical mask {mask} was not reported')
+        control.wait(lambda s: s['pi_ready'] and s['physical'] == mask,
+                     f'Physical mask {mask} was not reported')
 
     def wait_for_detection():
         # Total inference can include work started in the previous settings epoch.
@@ -63,7 +64,15 @@ def run(executable, root):
         return released
 
     def arm():
-        assert control.request('arm', enabled=True)['ok']
+        result = control.request('arm', enabled=True)
+        assert result['ok'], result
+        flick = result['stats']['settings']['flick']
+        if flick['mode'] and not pi.physical:
+            # A new arm requires telemetry with the activation button released.
+            # A different button transition proves that post-arm telemetry was
+            # accepted even if a new detection arrives before the next Pi report.
+            button(2 if flick['button'] == 1 else 1)
+            button(0)
         wait_for_detection()
 
     def completed(previous, status=3):

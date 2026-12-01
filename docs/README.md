@@ -1,7 +1,7 @@
 # Documentation
 
-Start with [Getting started](GETTING_STARTED.md) to try the Windows interface and
-find the instructions for your model or device setup. Run commands in the guides
+Start with [Getting started](GETTING_STARTED.md) to try Receiver in practice
+mode and set up video, a model, and mouse output. Run commands in the guides
 from the repository root or extracted app folder unless stated otherwise.
 
 Detailed technical documents live in `technical/`. Third-party license texts live
@@ -11,6 +11,7 @@ in `licenses/`.
 
 | Guide | Contents |
 | --- | --- |
+| [Using the interface](technical/INTERFACE.md) | Keyboard shortcuts, preview, profiles and frame collection |
 | [Connect devices](technical/SETUP.md) | Sender, network and Raspberry Pi setup |
 | [Machine setup file](technical/MACHINE_SETUP.md) | One-time network, serial port and Python runtime settings |
 | [LAN discovery](technical/DISCOVERY.md) | Find a Pi proxy or let FrameSender find Receiver |
@@ -20,11 +21,6 @@ in `licenses/`.
 | [Model workflows](technical/MODEL_WORKFLOWS.md) | Hot swaps, automatic sizing, saved settings and libraries |
 | [YOLO-Omni](technical/YOLO_OMNI.md) | Python runtime, native checkpoints and worker behavior |
 | [TensorRT engines](technical/ENGINE_FILES.md) | Engine loading, metadata and precision |
-| [Movement and tracking](technical/HUMANIZATION.md) | Humanization, prediction and local mouse controls |
-| [Move click and return](technical/MOVE_ACTION_RETURN.md) | Calibration, automatic measurement, ordered Pi actions, and test controls |
-| [Class preference](technical/CLASS_PREFERENCE.md) | Global preference or proximity to the selected target |
-| [HSV color targeting](technical/COLOR_TARGETING.md) | Color-only targeting, model box refinement, HSV ranges and offsets |
-| [Aimmy features and interface](technical/AIMMY_FEATURES.md) | Continuous tracking, auto trigger, preview styling, imports and collection |
 
 ## Build, test and performance
 
@@ -42,8 +38,8 @@ in `licenses/`.
 
 | Document | Contents |
 | --- | --- |
+| [Receiver technical reference](technical/ARCHITECTURE.md) | Architecture, assistance, wire formats, diagnostics, and benchmarks |
 | [Network protocols](technical/PROTOCOL.md) | Frame, telemetry and mouse-command wire formats |
 | [Sender contract](technical/SENDER.md) | Requirements for a capture/sender implementation |
 | [Pi compatibility](technical/PI_COMPATIBILITY.md) | Supported proxy protocols and integration boundaries |
-| [Move action return implementation plan](technical/MOVE_ACTION_RETURN_PLAN.md) | Design and hardware acceptance plan for calibration and ordered Pi actions |
 | [Third-party notices](technical/THIRD_PARTY.md) | Source attribution and dependency licenses |

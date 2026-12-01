@@ -43,8 +43,8 @@ Use forward slashes in Windows JSON paths, or escape backslashes as `\\`.
 Relative paths resolve from the working directory. Omitted keys use the defaults
 above. JSON does not support comments.
 
-The GUI still controls practice/live mode, video source and capture display, mouse
-output, models, activation, detection, movement, preview and other session tuning.
+Use the GUI to select the session mode, video source, display, model, mouse
+output and preview.
 Practice temporarily uses loopback addresses without changing the setup file.
 
 **Connections > Find Raspberry Pi** can fill `pi_ip` and `pi_port` automatically.

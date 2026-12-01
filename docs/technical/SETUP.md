@@ -1,17 +1,35 @@
-# Connecting the real system
+# Connect video and mouse devices
 
-Run commands from the repository root or extracted app folder unless noted.
+## Video input
 
-1. Install a public proxy build that implements UPX1, UPS1/UPT1, UPS3/UPT3, and UPC1/UPA1 version 2, then run it with injection enabled. UPT3 is the production telemetry contract; the audited proxy's UPT2 is deliberately not negotiated because it conflicts with the canonical 80-byte layout. The proxy repository is authoritative; Receiver does not contain or generate a proxy implementation. Follow the proxy's USB setup instructions and move the physical mouse once after enumeration.
-2. Launch the regular GUI once, then set `sender_ip`, `pi_ip`, `frame_port`, and `pi_port` in `user-settings/setup.json`. Choose **Connections > Reload setup file** while stopped. See [machine setup](MACHINE_SETUP.md). Headless use keeps these values in the profile or CLI options. If configured on the Pi, `USB_PROXY_PEER` must be the processing PC's IPv4 address. The receiver uses one persistent UDP socket/source port for telemetry, UPX1 snapshots, and scheduled-click commands.
-3. Allow inbound UDP on the configured frame port in the processing PC's firewall. The frame path should use wired 2.5 GbE or faster as planned. The Pi's control link only carries small commands/status messages.
-4. Load `profiles/yolo11n.json`. Paths in profiles are relative to the process working directory; launch from this directory or use absolute model paths. New model selections read their required or preferred input size automatically. Dynamic models can use a saved size or the performance helper's recommendation.
-5. Start the receiver. The first load builds and warms a TensorRT engine on this GPU; it can take minutes. The GUI remains responsive. Stop runs asynchronously, but cannot interrupt an in-progress TensorRT builder call.
-6. Send frames conforming to [the protocol](PROTOCOL.md) and the complete [future sender contract](SENDER.md). The provided test sender can run on the target PC and send a raw image file for end-to-end testing, but does not capture its screen.
-7. Arm the GUI and hold the configured physical mouse button (right button by default). Output requires fresh telemetry, clock synchronization, fresh frames, and a current detection inside the FOV.
+- On Windows, choose **Connections → Video source → Local desktop capture (Windows)**
+  and select the display.
+  See [Local desktop capture](LOCAL_CAPTURE.md) for system and display requirements.
+- For video from another PC, follow the [FrameSender setup](SENDER.md#automatic-capture-size).
+  Allow inbound UDP on Receiver's configured frame port. Use **Find Receiver** in
+  FrameSender to discover the video address and port on the local network.
+  See [LAN discovery](DISCOVERY.md).
 
-The application sends **relative HID counts**, not absolute cursor coordinates. Tune X/Y gain against the target application's sensitivity. The default reference is the capture center, so a centered screen crop is the natural sender configuration. A different reference can be set in capture pixels. Model and processing-size changes reload during the session; connection changes require a restart. Detection/control changes apply between frames and invalidate pending corrections. See [model switching](MODEL_WORKFLOWS.md).
+## Mouse output
 
-Receiver probes UPT3 first and explicitly falls back to UPT1. While UPT1 remains usable, bounded background probes retry UPT3 with version-bound tokens; a valid upgrade restores direction assistance and click endpoint timing without restarting Receiver. Peer recovery accelerates a probe, and peer loss returns to the short startup probe without changing the persistent UDP source endpoint. Full click scheduling and direction assistance require UPT3. Canonical 80-byte and legacy 88-byte UPT2 decoders remain regression-tested, but UPT2 is not auto-negotiated because the audited proxy has a conflicting same-size 80-byte layout that cannot be safely identified from all packet values. Physical UPT1/UPT2/UPT3 buttons are never copied or ORed into Receiver's persistent mask because the Pi merges physical, persistent, and scheduled state independently.
+- On Windows, choose **Connections → Mouse output → This computer's Windows mouse**
+  to use the local mouse.
+- For Raspberry Pi output, install and run the separate
+  [USB proxy](https://github.com/tyoueenn2/usb-proxy-udp) with output enabled.
+  Confirm the [supported proxy versions](PI_COMPATIBILITY.md). In Receiver,
+  stop the session and select **Connections → Find Raspberry Pi** to discover
+  and save its address. For manual setup, set `pi_ip` and `pi_port` in
+  `user-settings/setup.json` and reload the file in **Connections**. If the Pi
+  sets `USB_PROXY_PEER`, use the Receiver computer's IPv4 address.
+- For MAKCU, follow the [USB serial setup](MAKCU.md).
 
-The C++ `App` API exposes `button_down`, `button_up`, `set_button`, `release_all`, scoped `hold`, and nonblocking `click`. The public click API uses `uint32_t` counts and `std::chrono::microseconds`; CLI values remain milliseconds and are converted safely. Persistent state changes send even with zero motion, every movement repeats the complete mask, and a nonzero mask receives a 75 ms heartbeat. The headless executable exposes `--hold-button`, `--release-after-ms`, and `--click BUTTON COUNT PRESS_MS INTERVAL_MS` for controlled integration testing. When combined with `--hold-button`, the release delay starts when the hold is established, after Pi discovery and clock synchronization. A click is queued locally without sleeping in inference or control; the Pi schedules its press/release reports under the idempotent 40/48-byte UPC1/UPA1 v2 protocol.
+## Start and verify
+
+Choose a model and start the session. The first TensorRT engine build can take
+several minutes. Check video and connection status with assistance disarmed.
+Use **Diagnostics → Setup checks** to run software checks if video or mouse
+output is unavailable.
+
+Stop the session before changing connections or reloading the
+[machine setup file](MACHINE_SETUP.md). Supported model and input-size changes
+can be applied during a session. See [model workflows](MODEL_WORKFLOWS.md).

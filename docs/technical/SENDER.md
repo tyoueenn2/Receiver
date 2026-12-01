@@ -18,9 +18,10 @@ Receiver requests the active model's validated input size using the session-boun
 UVN1 packet documented in [PROTOCOL.md](PROTOCOL.md). FrameSender follows it by
 default and sends no pixels until the first request. Successful model or input-size
 changes update the exact center crop automatically; failed loads retain the previous
-size. Color-only targeting follows **Capture size**. Requests repeat every 250 ms
-to recover from packet loss. Crop dimensions change without resizing or filtering
-pixels. A crop larger than the selected output produces an error in FrameSender.
+size. In model-free mode, the request follows **Capture size**. Requests repeat
+every 250 ms to recover from packet loss. Crop dimensions change without resizing
+or filtering pixels. A crop larger than the selected output produces an error in
+FrameSender.
 
 For a fixed crop or an older Receiver without UVN1 support, use
 `--no-sync-resolution --size 320` (or `--width N --height N`). Older/manual senders
@@ -42,7 +43,7 @@ Use one monotonic nanosecond clock for UVF1 capture timestamps and UVS1 `t1`/`t2
 
 `UVS1 | reserved:u32be=0 | session:u64be | echoed_t0:u64be | t1:u64be | t2:u64be`
 
-Do not substitute wall-clock/Unix time. Echo the session and `t0` exactly, require `t2 >= t1`, and service clock requests promptly. Receiver rejects exchanges longer than 50 ms and expires synchronization after two seconds. Output correction requires both fresh heartbeats and valid clock synchronization.
+Use monotonic time. Echo the session and `t0` exactly, require `t2 >= t1`, and service clock requests promptly. Receiver rejects exchanges longer than 50 ms and expires synchronization after two seconds. Live assistance requires fresh heartbeats and valid clock synchronization.
 
 ## Capture and pixels
 
@@ -54,8 +55,8 @@ Supported tightly packed row layouts are:
 - Format 2, BGRA32: exactly `width * height * 4` bytes, row order top-to-bottom, pixels `B,G,R,A`, no row padding. Alpha is carried but not used by inference.
 
 Do not send a full-resolution desktop frame if it violates these bounds. Automatic
-FrameSender capture follows Receiver's requested center crop. Manual crop size and
-position must match the Receiver profile's reference/FOV assumptions.
+FrameSender capture follows Receiver's requested center crop. With UVN1 disabled,
+the sender sets the crop dimensions.
 
 ## UVF1 fragmentation
 
