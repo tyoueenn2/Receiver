@@ -18,9 +18,15 @@ py tools/test_sender.py --width 320 --height 320 --fps 120 --seconds 60
 .\receiver_headless.exe --simulate --arm --seconds 30 --metrics simulation.csv
 ```
 
-For a source build, executables are under `build/tests/Release/` instead. The mock Pi reports a held right button by default and records received commands in `mock_commands.json`. It never accesses USB or moves the local mouse. Simulation refuses any sender/Pi IP other than `127.0.0.1`.
+On Windows, source builds using the `windows-tests` preset put executables in
+`build/tests/Release/`. The mock Pi records received commands in
+`mock_commands.json` and uses simulated mouse input. Simulation uses loopback
+addresses for the sender and Pi.
 
-For manual GUI startup, run `receiver.exe`, choose **Practice on this computer**, then **Start practice** while the two test peers are running. Builds without TensorRT default to practice mode and also allow a two-computer setup using native `.pt` detection.
+For manual GUI startup, run `receiver.exe`, choose **Practice with simulated
+devices**, then select **Start practice** while the two test peers are running.
+Builds without TensorRT default to practice mode and support live sessions using
+native `.pt` detection.
 
 ## Headless operation and logging
 

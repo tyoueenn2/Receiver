@@ -12,9 +12,9 @@ and accepted-settings rollback. The threaded App test receives frames during a
 reload, keeps its connections running after a failed model, supports reloading
 weights at the same path and cancels loading on shutdown.
 
-All seven GUI pages passed the live loopback framebuffer check; the Models page
-was visually inspected and rerun after the final UI changes. The main network,
-direction and telemetry-recovery integrations passed. One telemetry run exceeded
+All seven GUI pages passed the live loopback framebuffer check. The Models page
+was visually inspected and rerun after the final UI changes. The network and
+telemetry-recovery integrations passed. One telemetry run exceeded
 the permanent-UPT1 250 ms gap limit (300 ms); a subsequent isolated full run
 passed unchanged. Timing results depend on host scheduling.
 
@@ -27,9 +27,11 @@ and physical Pi/USB behavior remain hardware or platform validation work.
 
 ## Telemetry startup and recovery — 2026-09-14
 
-Receiver now performs version-bound, one-shot UPT3 upgrade probes while continuing normal UPT1 renewals. Failed attempts back off from 250 ms to a 4 s cap; the 50 ms probe-response window, configured peer endpoint, Receiver client session, server epoch, and requested protocol version are all validated before upgrade. Healthy UPT1 gate state is not reset by a background probe. A confirmed upgrade resets the physical-motion baseline and immediately refreshes scheduled-click endpoint timing. Confirmed peer loss returns to the 100 ms startup UPT3 probe, and the first restored UPT1 response accelerates another upgrade attempt. UPT2 negotiation remains disabled.
-
-The native non-GPU Windows build completed and all 5 CTest suites passed; the core executable reported 76,868 checks. The focused real-process loopback regression passed five scenarios: Pi startup 350 ms after Receiver; all initial UPT3 responses dropped before recovery; UPT3 enabled after established UPT1 fallback; a permanent UPT1-only peer retaining continuous movement while bounded probes continued; and delayed old-epoch UPT3 replies followed by a server restart, telemetry loss, and recovery. Direction output and a scheduled click both became available after a valid in-place UPT3 upgrade without restarting Receiver. Existing main network and direction integrations also passed.
+The native non-GPU Windows build completed and all five CTest suites passed.
+The core executable reported 76,868 checks. Loopback regressions passed for
+delayed Pi startup, dropped initial UPT3 responses, upgrade from UPT1 to UPT3
+during a session, continued use with a UPT1-only peer, and delayed old-epoch
+responses during server restart and telemetry recovery.
 
 These deterministic UDP loopback tests used `tools/mock_pi.py` and simulated inference. TensorRT execution, GPU performance, physical device behavior, and LAN timing require deployment tests.
 
@@ -48,10 +50,10 @@ Implemented regression coverage includes:
 Final local regression:
 
 - The native Windows non-GPU build completed for the core library, headless runner, GUI, Test Hub, decoder, and all test executables.
-- CTest passed 5/5 suites: core, humanization, tracking, injection, and pinned proxy codec vectors.
+- CTest passed all five suites, including the pinned proxy codec vectors.
 - Standalone executables reported 76,864 core checks, 239 synthetic-input/UPC1/UPA1 checks, and 6 pinned cross-project codec checks.
 - The main network integration passed active output, physical release/resume, frame stall/recovery, telemetry expiry/recovery, old capture rejection, sender restart with a shape/format and clock change, Pi-not-ready handling, disarmed startup, persistent holds, terminal-release replacement, click completion, shutdown release, and post-acceptance physical interference.
-- Both direction modes passed missing/stale motion, layout-generation restart, physical release, and expected scaling. A proxy fixture with UPT3 disabled received UPS3 followed by UPS1, received no UPS2, and recovered button-only output.
+- A proxy fixture with UPT3 disabled received UPS3 followed by UPS1, received no UPS2, and recovered button-only output.
 
 The receive/performance path was reviewed without speculative changes: reassembly retains a bounded three-frame incomplete set and seven-buffer pool, copies each fragment once, and publishes only the newest complete frame. Inference and output use latest-value slots, freshness deadlines, and event-driven handoff. The TensorRT path reuses pinned/device buffers and one CUDA stream for asynchronous upload, fused preprocessing, enqueue, and download; synchronization occurs before bounded CPU decode/NMS consumes the result. No profiling evidence from this host justified weakening freshness or adding pipeline complexity.
 
@@ -61,9 +63,9 @@ Deployment checks include a linked MSVC/CUDA/TensorRT build, `receiver_verify` w
 
 ## Interface update — 2026-09-10
 
-Humanization additions: the new controller/protocol tests pass for all five movement styles, directional symmetry and mode reversal, custom left/right ratios, stationary/slow-input blending, counter wrap, baseline resets, malformed UPT2, missing motion, movement caps, zero-strength output, dead-zone behavior, and old/new profile loading. The real headless receiver passed additional loopback tests: toward/away mean corrections were approximately 6.4/19.2 counts with a 50% effect, reversed by the mode switch; stationary output was approximately 12.8. These are deterministic synthetic-input output checks, not GPU latency measurements. Missing/stale motion telemetry, a generation restart, and physical release behaved as expected. The existing core and pipeline integration tests still pass. The Humanization page also passes the framebuffer smoke check and was visually reviewed.
-
-The Pi codec tests pass locally for unchanged UPT1, canonical 80-byte UPT2, legacy cumulative 88-byte UPT2, and cumulative UPT3 framing. The pinned proxy's incompatible 80-byte UPT2 vector is rejected, and runtime negotiation does not request UPT2. Production direction tracking uses UPT3 physical cumulative counters; no physical Pi deployment has been performed.
+The Pi codec checks passed for UPT1, canonical 80-byte UPT2, legacy 88-byte UPT2,
+and UPT3 framing. Receiver rejected the pinned proxy's incompatible 80-byte UPT2
+vector. The tests used simulated devices.
 
 The Windows GUI was rebuilt locally with guided Setup, Detection, Mouse, and Saved settings pages. Each page passed the existing framebuffer smoke check with live synthetic pictures, synchronized timing, a simulated Pi, and no commands sent while disarmed. Rendered screenshots were reviewed for readable labels and layout. A new demo launcher starts both local test peers and opens practice mode with the preview enabled. Native Windows model/settings file dialogs are included; exhaustive manual interaction and deployment GPU validation remain outstanding.
 
@@ -72,7 +74,7 @@ The Windows GUI was rebuilt locally with guided Setup, Detection, Mouse, and Sav
 The development host ran Windows on an Intel Core i7-1165G7 and NVIDIA GeForce MX450 with driver 592.82.
 
 - Native Windows test build: C++20 receiver core, headless executable, and Dear ImGui/DirectX 11 GUI compile and link with LLVM-MinGW 20260826 (Clang 23.1.0), CMake 4.4.3, Dear ImGui 1.92.1, and nlohmann/json 3.12.0.
-- C++ core and synthetic-input tests pass: binary framing, malformed dimensions/lengths, duplicates and conflicting fragments, reversed fragment order, assembly expiry/eviction, sender session changes, held-buffer lifetime/pool exhaustion, 10,000 malformed fuzz datagrams, clock offset bounds, telemetry token/sequence checks, wraparound, NMS/class filtering, letterbox reversal, selection/persistence, movement clamping, fractional accumulation, smoothing, profile validation, persistent holds/releases/heartbeats, and scheduled-click ACK faults.
+- C++ core and simulated-input checks passed for frame reassembly, 10,000 malformed datagrams, clock and telemetry handling, model output decoding, profile validation, and device command recovery.
 - Actual C++ receiver loopback integration passes using Python UDP peers: physical activation/release, capture stalls, telemetry loss, old capture timestamps, positive/negative sender clock offsets, sender restart, RGB/BGRA, Pi-not-ready handling, default-disarmed startup, synthetic hold preservation/heartbeat/release, and scheduled-click status. No real USB/mouse input is generated during these tests.
 - GUI smoke test passes using the application's own hidden DirectX framebuffer: live preview, clock synchronization, telemetry, rendering, and disarmed startup. A rendered image is included separately in the delivery. This is a render/startup check, not exhaustive manual interaction testing.
 - Pi telemetry wire codec compiles/runs on Windows. The proxy's Linux integration test has been extended to exercise subscriptions, physical-button updates, and expiry.
@@ -99,14 +101,6 @@ All zero-millisecond GPU entries in simulation CSV files mean the inference back
 
 - Release Windows build without TensorRT succeeded; all three CTest suites passed (including 76,864 core checks).
 - All seven default Test Hub entries passed through the same background process runner used by the GUI. The six GUI pages rendered their own hidden framebuffer; the Test Hub screenshot was visually reviewed.
-- Prediction methods, prediction resets/limits, sticky distance, dynamic FOV, EMA response, local injected-event exclusion, and profile round-tripping passed deterministic checks.
-- The actual Windows mouse reader started successfully without sending movement. A separate local-backend application session received synthetic frames without a Pi, remained disarmed, and recorded zero submitted corrections.
+- Local input filtering and profile round-tripping passed deterministic checks.
+- The Windows mouse reader started successfully. A local session received synthetic frames and stayed disarmed with zero output.
 - Explicit manual activation is required to check local cursor movement. TensorRT performance and physical Pi and USB behavior require deployment tests.
-
-### Steady demo and local pacing update
-
-The demo now defaults to stationary simulated motion; four-second direction cycling requires --cycle-motion. A crosshair/bullseye image matches the fixed detection. Movement status and submitted-correction count are visible in practice mode. The local worker now waits on a high-resolution timer or pending Windows mouse messages instead of sleeping between polls. All seven Test Hub checks passed. A 200-sample read-only wait/poll measurement on this PC was p50 1.671 ms, p95 1.865 ms, maximum 2.215 ms. This measures reader cadence only; no actual cursor movement or complete pipeline continuity was measured. Stale-frame gating remains unchanged.
-
-### Event-driven control optimization
-
-Replaced Windows control-thread timed polling with notifications for new detection results, telemetry, and local mouse messages. Added inference_to_control timing to CSV and GUI. All seven Test Hub checks passed after this change. Final 120-setting loopback receiver-to-submission p95 was 2.5916 ms versus 14.5460 ms before; handoff p95 was 0.0431 ms. See BENCHMARK.md for sample counts, throughput limits and scope. No deployment-GPU or actual mouse-delivery claim follows from these simulated measurements.

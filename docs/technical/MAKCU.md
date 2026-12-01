@@ -8,9 +8,8 @@ On Windows, set `makcu_port` in `user-settings/setup.json` to the control port
 shown in Device Manager, such as `COM3` or `COM12`. End the session and choose
 **Connections > Reload setup file**, then select **Mouse output > MAKCU (USB serial)**.
 Start the session and wait for MAKCU to connect. Select
-**Arm MAKCU assistance**, then hold a physical activation button after startup. The
-left, right, middle and two side buttons are supported, including alternate
-activation and dynamic search-area buttons.
+**Arm MAKCU assistance** when ready. With the default held-button activation,
+hold your configured physical button to use assistance.
 
 For headless operation, supply the serial device explicitly:
 
@@ -26,13 +25,8 @@ mode; held-button activation is the default.
 
 Profiles store `"mouse_backend": 2` and `"makcu_port": "COM3"` (or the Linux
 device path). The GUI takes the serial port from [machine setup](MACHINE_SETUP.md)
-when loading a profile. Changing the
-backend or port requires stopping the session first. An attempted live change
-disarms movement and is rejected; restart to use the new connection. Selecting a
-different model preserves the serial-port preference. The Activation page selects
-held-button or continuous
-assistance while armed, with fresh pictures and a responding MAKCU required in
-both modes.
+when loading a profile. Stop the session before changing the backend or port.
+Selecting a different model preserves the serial-port preference.
 
 ## Protocol and behavior
 
@@ -54,11 +48,8 @@ The protocol follows the public
 [MAKCU Python client](https://github.com/SleepyTotem/makcu-py-lib) and
 [MAKCU C++ client](https://github.com/K4HVH/makcu-cpp) conventions.
 
-Only movement is injected through MAKCU. Pi-scheduled clicks and synthetic holds
-require the Pi UDP backend. MAKCU's button stream does not supply cumulative
-physical motion, so direction-based assistance is unavailable. Sensitivity,
-smoothing, prediction and dynamic search area remain available. Existing timing
-metrics measure local command submission rather than physical USB delivery.
+MAKCU supports pointer movement. Timing metrics measure local command
+submission. Measuring physical USB delivery requires testing on a device.
 
 Practice pictures can be used with MAKCU, but **Arm MAKCU assistance controls
 the real connected mouse**, including when `--simulate` supplies example

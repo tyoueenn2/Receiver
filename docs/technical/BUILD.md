@@ -65,7 +65,7 @@ GUI integration tests need a display. Install `xvfb xauth` for headless testing;
 CMake uses `xvfb-run -a` automatically when it is available. Then run
 `ctest --preset linux-gui`. The Linux preview lifecycle test uses X11; rendering
 can use Mesa software OpenGL (`LIBGL_ALWAYS_SOFTWARE=1`). Tests cover every
-settings page, search, color controls, video uploads, preview resize/close/reopen,
+settings page, search, video uploads, preview resize/close/reopen,
 and disarmed startup. Native Wayland execution is provided by SDL2 but is not
 covered by the Xvfb tests.
 

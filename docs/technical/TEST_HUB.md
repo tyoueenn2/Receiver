@@ -5,13 +5,13 @@ Open **Diagnostics > Setup checks** and press **Run selected checks**, **Run all
 | Check | What it does | Requirements |
 |---|---|---|
 | Core checks | Frame validation/reassembly, timing, detection, profiles | Included executable |
-| Humanization checks | Movement styles, direction ratios, caps, resets | Included executable |
-| Tracking and input checks | Prediction, EMA, sticky distance, dynamic FOV, injected-input exclusion | Included executable |
+| Humanization checks | Mouse assistance unit tests | Included executable |
+| Tracking and input checks | Detection and input handling | Included executable |
 | Synthetic button and click checks | UPX1/UPC1/UPA1 v2/UPT3 framing, holds, zero-motion transitions, heartbeats, release fences, click ACK faults, metrics, and Pi epochs | Included executable |
 | Local mouse startup | Opens the real Windows reader without sending movement | Interactive Windows desktop |
 | Network pipeline | UDP sender and independent fake Pi/proxy, stale input, restarts, stable source port, independent masks, clicks, and release | Python |
-| Direction pipeline | Direction ratios, missing telemetry, recovery | Python |
-| Interface pages | Renders all seven pages in a hidden app; checks startup is disarmed | Python, DirectX 11 |
+| Direction pipeline | Device telemetry loss and recovery | Python |
+| Interface pages | Renders settings pages and checks startup is disarmed | Python, DirectX 11 |
 | Model reference comparison | YOLO11n ONNX/reference detection comparison | Python ML packages, model, image |
 | CUDA kernel compilation | Compiles production preprocessing source | Python, NVRTC DLL |
 | CUDA preprocessing comparison | Compares GPU preprocessing with CPU reference | Python/NumPy, NVRTC, NVIDIA GPU |
