@@ -192,6 +192,7 @@ Settings Preferences::select_model(const Settings& base, const std::string& path
         s.makcu_port = base.makcu_port;
         s.activation_button = base.activation_button;
         s.secondary_button = base.secondary_button;
+        s.flick = base.flick;
         s.preview = base.preview;
         s.ui = base.ui;
         s.visual = base.visual;

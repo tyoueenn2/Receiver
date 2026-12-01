@@ -26,6 +26,8 @@ CalibrationStatus App::calibration_status() const {
     std::lock_guard lock(mutex_);
     auto status = calibration_state_;
     status.supported = move_capabilities_.ready && now_ns() - capabilities_at_ < 500'000'000;
+    status.flick_supported = status.supported && move_capabilities_.flick();
+    status.flick_steps_supported = status.supported && move_capabilities_.pixel_steps();
     status.desktop_feedback = cursor_sample_.valid() && now_ns() - cursor_received_ < 100'000'000;
     status.operation_active = move_request_ && !move_protocol::terminal(move_result_.status);
     if (!status.running && status.error.empty())
@@ -47,18 +49,26 @@ void App::cancel_move_locked() {
         move_result_.status = move_protocol::Status::Cancelled;
         move_result_.flags |= 1;
         calibration_state_.action = move_result_;
-        calibration_state_.operation = "Stopped; return is unverified";
+        calibration_state_.operation = move_request_->stays_at_target() ? "Stopped; landing is unverified"
+                                                                       : "Stopped; return is unverified";
+        if (move_request_->flick())
+            stats_.flick_status = calibration_state_.operation;
     }
     move_target_.reset();
     move_origin_.reset();
     cv_.notify_all();
 }
-uint64_t App::submit_move_locked(int dx, int dy, int button, bool midpoint) {
+uint64_t App::submit_move_locked(int dx, int dy, int button, bool midpoint, uint64_t expires_ns,
+                                 uint32_t step_fraction) {
     if (stop_ || settings_.mouse_backend != 0 || !stats_.pi_ready || !move_capabilities_.ready ||
         now_ns() - capabilities_at_ > 500'000'000)
         throw std::runtime_error("Requires a ready Pi with move and return support");
     if (move_request_ && !move_protocol::terminal(move_result_.status))
         throw std::runtime_error("A move and return operation is already pending");
+    if (expires_ns && !move_capabilities_.flick())
+        throw std::runtime_error("The Pi must advertise timed flick support");
+    if (step_fraction && !move_capabilities_.pixel_steps())
+        throw std::runtime_error("The Pi must advertise flick step support");
     auto state = injected_.snapshot();
     if (state.mask || state.release_barrier ||
         (button ? (stats_.physical & (1u << (button - 1))) : stats_.physical) ||
@@ -72,10 +82,19 @@ uint64_t App::submit_move_locked(int dx, int dy, int button, bool midpoint) {
     r.dx = dx;
     r.dy = dy;
     r.button = uint8_t(button);
-    r.flags = midpoint ? 1 : 0;
-    r.settle_us = uint32_t(settings_.return_action.settle_ms) * 1000;
-    r.press_us = std::max(uint32_t(settings_.return_action.press_ms) * 1000, move_capabilities_.poll_us);
-    r.return_us = uint32_t(settings_.return_action.return_delay_ms) * 1000;
+    r.flags = midpoint ? move_protocol::midpoint : 0;
+    if (expires_ns) {
+        r.flags |= move_protocol::timed_flick;
+        r.duration_us = uint32_t(settings_.flick.duration_ms) * 1000;
+        r.expires_ns = expires_ns;
+        r.step_fraction = step_fraction;
+    }
+    const auto& flick = settings_.flick;
+    const auto& action = settings_.return_action;
+    r.settle_us = uint32_t(expires_ns ? flick.settle_ms : action.settle_ms) * 1000;
+    r.press_us = std::max(uint32_t(expires_ns ? flick.press_ms : action.press_ms) * 1000,
+                        move_capabilities_.poll_us);
+    r.return_us = uint32_t(expires_ns ? flick.return_delay_ms : action.return_delay_ms) * 1000;
     r.budget_us = 5'000'000;
     r.wait_us = 1'500'000;
     auto wire = move_protocol::packet(r);
@@ -102,10 +121,62 @@ uint64_t App::submit_move_locked(int dx, int dy, int button, bool midpoint) {
     control_wake_.notify();
     return r.command;
 }
+void App::submit_target_locked(const Result& result, const Correction& target, int button, bool midpoint,
+                               int64_t now, uint64_t expires_ns) {
+    if (!calibration_compatible_locked())
+        throw std::runtime_error("Verify a compatible calibration first");
+    const auto& h = result.frame->header;
+    const auto& record = settings_.calibration;
+    double dx = target.aim_x - (settings_.reference_x < 0 ? h.width / 2.0 : settings_.reference_x);
+    double dy = target.aim_y - (settings_.reference_y < 0 ? h.height / 2.0 : settings_.reference_y);
+    if (expires_ns && (!(target.aim_x >= 0 && target.aim_x < h.width) ||
+                       !(target.aim_y >= 0 && target.aim_y < h.height)))
+        throw std::runtime_error("Target is outside the captured image");
+    if (record.context == 0) {
+        if (!cursor_sample_.valid() || now - cursor_received_ > 100'000'000 || !cursor_sample_.has_frame() ||
+            cursor_sample_.frame_sequence != h.sequence)
+            throw std::runtime_error("Waiting for cursor feedback matching the target frame");
+        dx = cursor_sample_.crop_left + target.aim_x - cursor_sample_.x;
+        dy = cursor_sample_.crop_top + target.aim_y - cursor_sample_.y;
+    }
+    if (midpoint && record.context != 0)
+        throw std::runtime_error("Verification before clicking requires desktop cursor feedback");
+    const auto [x, y] = calibrated_counts(record, dx, dy);
+    if (expires_ns && std::hypot(x, y) > settings_.flick.max_counts)
+        throw std::runtime_error("Target exceeds the maximum flick displacement");
+    uint32_t step_fraction = 0;
+    if (expires_ns && settings_.flick.step_px) {
+        const double step = settings_.flick.step_px;
+        // Pace the calibrated endpoint, including the final HID count rounding.
+        const double distance = std::hypot(record.xx * x + record.xy * y, record.yx * x + record.yy * y);
+        if (distance > step * move_protocol::max_pixel_steps)
+            throw std::runtime_error("Flick path needs too many steps; increase the step size");
+        const double fraction = step / std::max(step, distance);
+        // Round up so an exact pixel multiple doesn't produce an extra near-zero step.
+        step_fraction = uint32_t(std::ceil(fraction * move_protocol::full_progress));
+    }
+    submit_move_locked(x, y, button, midpoint, expires_ns, step_fraction);
+    if (record.context == 0 && (!expires_ns || button)) {
+        move_origin_ = std::pair<double, double>{cursor_sample_.x, cursor_sample_.y};
+        if (midpoint)
+            move_target_ = std::pair<double, double>{cursor_sample_.x + dx, cursor_sample_.y + dy};
+    }
+}
+void App::cancel_flick() {
+    std::lock_guard lock(mutex_);
+    if (!move_request_ || !move_request_->flick() || move_protocol::terminal(move_result_.status))
+        return;
+    move_request_->operation = move_protocol::Operation::Cancel;
+    move_target_.reset();
+    move_next_send_ = 0;
+    control_wake_.notify();
+}
 uint64_t App::move_click_return(double x, double y, bool desktop, bool click) {
     std::lock_guard lock(mutex_);
     if (calibration_state_.running)
         throw std::runtime_error("Finish calibration first");
+    if (settings_.flick.mode != AimMode::tracking)
+        throw std::runtime_error("Select Tracking to run a manual move and return test");
     if (!calibration_compatible_locked())
         throw std::runtime_error("Verify a compatible calibration first");
     const auto& r = settings_.calibration;

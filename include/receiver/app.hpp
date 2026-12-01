@@ -40,7 +40,7 @@ struct AppStatus {
     std::vector<std::string> model_classes;
     bool model_loading = false, benchmarking = false;
     uint64_t collected_frames = 0, auto_triggered = 0;
-    std::string collection_error, trigger_status, movement_status;
+    std::string collection_error, trigger_status, movement_status, flick_status;
     uint64_t model_revision = 0;
     std::string model_message, model_error;
     BenchmarkReport benchmark;
@@ -95,7 +95,10 @@ class App {
     bool action_latched_ = false;
     std::optional<std::pair<double, double>> move_target_, move_origin_;
     int64_t move_completed_at_ = 0;
-    uint64_t submit_move_locked(int dx, int dy, int button, bool midpoint);
+    uint64_t submit_move_locked(int dx, int dy, int button, bool midpoint, uint64_t expires_ns = 0,
+                                uint32_t step_fraction = 0);
+    void submit_target_locked(const Result& result, const Correction& target, int button, bool midpoint,
+                              int64_t now, uint64_t expires_ns = 0);
     void calibration_loop(int context, bool verify);
     move_protocol::Ack wait_move(uint64_t id, bool midpoint);
     void continue_move(uint64_t id);
@@ -129,6 +132,7 @@ class App {
     void cancel_calibration();
     CalibrationStatus calibration_status() const;
     uint64_t move_click_return(double x, double y, bool desktop = false, bool click = true);
+    void cancel_flick();
     void clear_calibration();
     void button_down(int button);
     void button_up(int button);

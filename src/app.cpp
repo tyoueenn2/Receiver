@@ -52,6 +52,7 @@ void App::fail(const std::string& error, ReleaseReason reason) {
     ++epoch_;
     result_.reset();
     stop_ = true;
+    cancel_move_locked();
     receive_wake_.notify();
     inference_wake_.notify();
     injected_.release_all(reason, true);
@@ -148,6 +149,7 @@ void App::stop() {
         stats_.armed = stats_.active = false;
         ++epoch_;
         result_.reset();
+        cancel_move_locked();
     }
     receive_wake_.notify();
     inference_wake_.notify();
@@ -185,12 +187,16 @@ void App::arm(bool enabled) {
         std::lock_guard lock(mutex_);
         if (enabled && (calibration_only_ || calibration_state_.running))
             throw std::runtime_error("Finish calibration and start a normal session before arming");
+        if (enabled && move_request_ && !move_protocol::terminal(move_result_.status))
+            throw std::runtime_error("Wait for the current move to finish before arming");
         if (!enabled) {
             calibration_cancel_ = true;
             cancel_move_locked();
         }
-        if (enabled)
+        if (enabled) {
             action_latched_ = false;
+            stats_.flick_status.clear();
+        }
         stats_.armed = enabled && !stop_ && stats_.error.empty() && !stats_.benchmarking && !pending_model_;
         ++epoch_;
         result_.reset();
@@ -229,7 +235,8 @@ void App::configure(const Settings& s, bool reload_model) {
             preview_ = {};
             injected_.release_all(ReleaseReason::configuration_restart, true);
         } else {
-            if (s.color.mode != settings_.color.mode || s.constant_tracking != settings_.constant_tracking ||
+            if (s.color.mode != settings_.color.mode || s.flick != settings_.flick ||
+                s.constant_tracking != settings_.constant_tracking ||
                 s.trigger.enabled != settings_.trigger.enabled ||
                 s.trigger.spray != settings_.trigger.spray || s.trigger.button != settings_.trigger.button ||
                 s.trigger.delay_ms != settings_.trigger.delay_ms ||
@@ -238,6 +245,7 @@ void App::configure(const Settings& s, bool reload_model) {
                 s.trigger.color_radius != settings_.trigger.color_radius ||
                 s.trigger.color_tolerance != settings_.trigger.color_tolerance) {
                 stats_.armed = stats_.active = false;
+                stats_.flick_status.clear();
                 injected_.release_all(ReleaseReason::configuration_restart, true);
             }
             if (s.color.mode != settings_.color.mode)
@@ -262,6 +270,8 @@ Settings App::settings() const {
 }
 void App::benchmark(PerformanceGoal goal) {
     std::lock_guard lock(mutex_);
+    if (move_request_ && !move_protocol::terminal(move_result_.status))
+        throw std::runtime_error("Wait for the current move to finish before benchmarking");
     if (stop_ || simulated_ || settings_.color.mode == 1 || stats_.model_loading || stats_.benchmarking)
         throw std::runtime_error("Start a real model and wait for loading to finish before benchmarking");
     if (!latest_ && !preview_.frame)
@@ -290,6 +300,8 @@ void require_synthetic_ready(bool stopped, const Stats& stats, const Settings& s
         throw std::runtime_error("Synthetic buttons require a running, armed Receiver");
     if (settings.mouse_backend != 0)
         throw std::runtime_error("Synthetic buttons require the Pi UDP backend");
+    if (settings.flick.mode != AimMode::tracking)
+        throw std::runtime_error("The selected aim mode owns synthetic output");
     const auto now = now_ns();
     if (!stats.pi_ready || !sender_seen || now < sender_seen || now - sender_seen > 100'000'000)
         throw std::runtime_error("Synthetic buttons require fresh sender and Pi telemetry");
@@ -418,8 +430,10 @@ void App::receive_loop() {
                         preview_ = {};
                         stats_.video_complete_ns = 0;
                         ++epoch_;
-                        if (restarted)
+                        if (restarted) {
+                            cancel_move_locked();
                             injected_.release_all(ReleaseReason::sender_restart, true);
+                        }
                     }
                     last_hello = now;
                     sender_seen_ = now;
@@ -499,6 +513,7 @@ void App::receive_loop() {
             stats_.active = false;
             ++epoch_;
             result_.reset();
+            cancel_move_locked();
             injected_.release_all(ReleaseReason::sender_loss, true);
             sender_lost = true;
         }
@@ -934,7 +949,7 @@ void App::pi_loop() {
     uint64_t token = random_id(), last_result = 0, last_epoch = 0, sent_revision = 0;
     uint32_t sequence = uint32_t(random_id());
     int64_t renewal = 0, last_snapshot = 0, last_capability = 0;
-    uint64_t capability_token = 0;
+    std::array<uint64_t, 3> capability_tokens{};
     bool have_sent_revision = false;
     std::unique_ptr<LocalMouse> local_mouse;
     std::unique_ptr<MakcuMouse> makcu_mouse;
@@ -1030,8 +1045,13 @@ void App::pi_loop() {
     int64_t upgrade_backoff = upgrade_backoff_min_ns;
     uint64_t upgrade_token = 0;
     bool last_direction = initial.direction.enabled, was_input_fresh = false;
+    uint64_t flick_epoch = 0, flick_server = 0, flick_generation = 0;
+    int64_t telemetry_received = 0, flick_ready_at = 0;
+    // Empty until a release has been observed in the current armed/input epoch.
+    std::optional<bool> flick_button;
     std::array<uint8_t, 2048> bytes{};
     while (true) {
+        std::optional<uint64_t> flick_tap;
         // Only Pi UDP needs the shutdown interval for synthetic-button release acknowledgments.
         if (stop_ && !pi_udp)
             break;
@@ -1050,16 +1070,29 @@ void App::pi_loop() {
             arm(false);
 #endif
         if (pi_udp) {
-            bool want_capabilities;
+            bool want_capabilities, want_flick, want_steps, have_flick, have_steps;
             {
                 std::lock_guard lock(mutex_);
+                want_flick = settings_.flick.mode != AimMode::tracking;
+                want_steps = want_flick && settings_.flick.step_px > 0;
+                const bool caps_fresh = now - capabilities_at_ < 500'000'000;
+                have_flick = caps_fresh && move_capabilities_.flick();
+                have_steps = caps_fresh && move_capabilities_.pixel_steps();
                 want_capabilities = calibration_state_.running || settings_.return_action.enabled ||
-                                    settings_.calibration.verified || calibration_only_;
+                                    settings_.calibration.verified || calibration_only_ || want_flick;
             }
             if (want_capabilities && !shutdown_deadline && now - last_capability >= 100'000'000) {
-                capability_token = ++token;
-                auto query = move_protocol::query(client, capability_token);
-                socket.send(query, pi);
+                using move_protocol::Feature;
+                auto request_capability = [&](Feature feature) {
+                    capability_tokens[size_t(feature)] = ++token;
+                    socket.send(move_protocol::query(client, token, feature), pi);
+                };
+                if (!want_flick || !have_flick)
+                    request_capability(Feature::move);
+                if (want_flick && (!want_steps || !have_steps))
+                    request_capability(Feature::flick);
+                if (want_steps)
+                    request_capability(Feature::pixel_steps);
                 last_capability = now;
             }
             bool need_motion;
@@ -1200,7 +1233,37 @@ void App::pi_loop() {
                     {
                         std::lock_guard lock(mutex_);
                         window = settings_.direction.window_ms;
+                        if (flick_epoch != epoch_ || flick_server != gate.state.server ||
+                            flick_generation != gate.state.motion_generation) {
+                            flick_button.reset();
+                            flick_tap.reset();
+                            flick_epoch = epoch_;
+                            flick_server = gate.state.server;
+                            flick_generation = gate.state.motion_generation;
+                        }
+                        const bool observe_flick = settings_.flick.mode != AimMode::tracking &&
+                            stats_.armed && !stats_.model_loading && !stats_.benchmarking &&
+                            !calibration_only_ && !calibration_state_.running && !epoch_changed &&
+                            gate.state.ready && wire_v3;
+                        if (!observe_flick) {
+                            flick_button.reset();
+                            flick_tap.reset();
+                        } else {
+                            const bool held = gate.state.physical & (1u << (settings_.flick.button - 1));
+                            if (now < flick_ready_at ||
+                                (move_request_ && !move_protocol::terminal(move_result_.status))) {
+                                // Record a released baseline, but discard any press while blocked.
+                                flick_button = held ? std::nullopt : std::optional(false);
+                                flick_tap.reset();
+                            } else {
+                                if (!held && flick_button.value_or(false))
+                                    flick_tap = epoch_;
+                                if (!held || flick_button)
+                                    flick_button = held;
+                            }
+                        }
                     }
+                    telemetry_received = now;
                     motion_tracker.observe(gate.state, now, window);
                     had_input = true;
                     if (epoch_changed) {
@@ -1219,8 +1282,11 @@ void App::pi_loop() {
             } else if (n == int(move_protocol::capability_size) && !std::memcmp(bytes.data(), "UPI1", 4)) {
                 move_protocol::Capabilities caps;
                 if (move_protocol::parse_capabilities(bytes.data(), size_t(n), caps) &&
-                    caps.session == client && caps.token == capability_token) {
+                    caps.session == client &&
+                    caps.token == capability_tokens[size_t(caps.feature)]) {
                     std::lock_guard lock(mutex_);
+                    if (caps.epoch == move_capabilities_.epoch && caps.generation == move_capabilities_.generation)
+                        caps.feature = std::max(caps.feature, move_capabilities_.feature);
                     move_capabilities_ = caps;
                     capabilities_at_ = now;
                     cv_.notify_all();
@@ -1234,6 +1300,7 @@ void App::pi_loop() {
                         if (a.epoch != move_request_->epoch || a.generation != move_request_->generation) {
                             a.status = move_protocol::Status::EndpointChanged;
                             a.flags |= 1;
+                            a.written_ns = move_result_.written_ns;
                         }
                         if (a.status != move_protocol::Status::Busy &&
                             a.status != move_protocol::Status::QueueFull &&
@@ -1246,7 +1313,9 @@ void App::pi_loop() {
                                 std::abs(int64_t(a.out_y)) > std::abs(int64_t(move_request_->dy)) ||
                                 (a.status == move_protocol::Status::Completed &&
                                  (a.out_x != move_request_->dx || a.out_y != move_request_->dy ||
-                                  a.residual_x || a.residual_y || (a.flags & 1) ||
+                                  (move_request_->stays_at_target() ? a.return_x || a.return_y || (a.flags & 6)
+                                                                   : a.residual_x || a.residual_y) ||
+                                  (a.flags & 1) ||
                                   (move_request_->button && (a.flags & 6) != 6)))) {
                                 a.status = move_protocol::Status::Invalid;
                                 a.flags |= 1;
@@ -1258,6 +1327,8 @@ void App::pi_loop() {
                             move_result_ = a;
                             calibration_state_.action = a;
                             calibration_state_.operation = move_protocol::status_name(a.status);
+                            if (move_request_->flick())
+                                stats_.flick_status = calibration_state_.operation;
                             cv_.notify_all();
                         }
                     }
@@ -1321,6 +1392,10 @@ void App::pi_loop() {
             next_unsafe = ReleaseReason::stale_telemetry;
         if (!shutdown_deadline && next_unsafe != ReleaseReason::none && next_unsafe != unsafe_reason)
             injected_.release_all(next_unsafe, true);
+        if (next_unsafe != ReleaseReason::none) {
+            flick_button.reset();
+            flick_tap.reset();
+        }
         unsafe_reason = next_unsafe;
         if (!shutdown_deadline && peer_lost) {
             // There is no healthy service to preserve now. Return to the short startup
@@ -1395,59 +1470,54 @@ void App::pi_loop() {
         }
 
         if (pi_udp && !shutdown_deadline) {
-            std::optional<move_protocol::Request> outgoing;
-            {
-                std::lock_guard lock(mutex_);
-                if (move_request_ && !move_protocol::terminal(move_result_.status)) {
-                    if (move_target_ && move_result_.stage == move_protocol::Stage::Waiting &&
-                        cursor_sample_.valid() && cursor_requested_ >= move_stage_at_ &&
-                        now - cursor_received_ < 100'000'000) {
-                        const double error = std::hypot(cursor_sample_.x - move_target_->first,
-                                                        cursor_sample_.y - move_target_->second);
-                        move_request_->operation = error <= settings_.calibration.tolerance_px
-                                                       ? move_protocol::Operation::Continue
-                                                       : move_protocol::Operation::Cancel;
-                        if (error > settings_.calibration.tolerance_px)
-                            calibration_state_.error = "Target position did not verify; click skipped";
-                        move_next_send_ = 0;
-                        move_target_.reset();
-                    }
-                    if (!input_ok || !sender_ok || have_error) {
-                        cancel_move_locked();
-                        injected_.release_all(have_error   ? ReleaseReason::pi_error
-                                              : !sender_ok ? ReleaseReason::sender_loss
-                                                           : ReleaseReason::stale_telemetry,
-                                              true);
-                    } else if (now >= move_deadline_) {
-                        cancel_move_locked();
-                        injected_.release_all(ReleaseReason::manual, true);
-                        calibration_state_.error = "Move command timed out; return is unverified";
-                    } else if (now >= move_next_send_) {
-                        outgoing = move_request_;
-                        move_next_send_ = now + 20'000'000;
-                    }
+            std::lock_guard lock(mutex_);
+            if (move_request_ && !move_protocol::terminal(move_result_.status)) {
+                if (move_target_ && move_result_.stage == move_protocol::Stage::Waiting &&
+                    cursor_sample_.valid() && cursor_requested_ >= move_stage_at_ &&
+                    now - cursor_received_ < 100'000'000) {
+                    const double error = std::hypot(cursor_sample_.x - move_target_->first,
+                                                    cursor_sample_.y - move_target_->second);
+                    move_request_->operation = error <= settings_.calibration.tolerance_px
+                                                   ? move_protocol::Operation::Continue
+                                                   : move_protocol::Operation::Cancel;
+                    if (error > settings_.calibration.tolerance_px)
+                        calibration_state_.error = "Target position did not verify; click skipped";
+                    move_next_send_ = 0;
+                    move_target_.reset();
+                }
+                if (!input_ok || !sender_ok || have_error || proxy_error || protocol_error) {
+                    cancel_move_locked();
+                    injected_.release_all(have_error || proxy_error || protocol_error ? ReleaseReason::pi_error
+                                          : !sender_ok ? ReleaseReason::sender_loss
+                                                       : ReleaseReason::stale_telemetry,
+                                          true);
+                } else if (now >= move_deadline_) {
+                    cancel_move_locked();
+                    injected_.release_all(ReleaseReason::manual, true);
+                    calibration_state_.error = "Move command timed out";
+                } else if (now >= move_next_send_) {
+                    auto packet = move_protocol::packet(*move_request_);
+                    socket.send({packet.data(), packet.size()}, pi);
+                    // The proxy drives all stages. After admission a retry acts as a lease renewal.
+                    const bool executing = move_request_->flick() &&
+                        move_request_->operation == move_protocol::Operation::Execute &&
+                        move_result_.status == move_protocol::Status::Active;
+                    move_next_send_ = now + (executing ? 100'000'000 : 20'000'000);
                 }
             }
-            if (outgoing) {
-                auto packet = move_protocol::packet(*outgoing);
-                socket.send(packet, pi);
-            }
-            {
-                std::lock_guard lock(mutex_);
-                if (move_origin_ && move_completed_at_) {
-                    if (cursor_sample_.valid() && cursor_requested_ >= move_completed_at_ &&
-                        now - cursor_received_ < 100'000'000) {
-                        const double error = std::hypot(cursor_sample_.x - move_origin_->first,
-                                                        cursor_sample_.y - move_origin_->second);
-                        calibration_state_.operation =
-                            std::string(move_protocol::status_name(move_result_.status)) +
-                            (error <= settings_.calibration.tolerance_px ? "; return verified"
-                                                                         : "; return outside tolerance");
-                        move_origin_.reset();
-                    } else if (now - move_completed_at_ > 1'000'000'000) {
-                        calibration_state_.operation += "; return unverified (no feedback)";
-                        move_origin_.reset();
-                    }
+            if (move_origin_ && move_completed_at_) {
+                if (cursor_sample_.valid() && cursor_requested_ >= move_completed_at_ &&
+                    now - cursor_received_ < 100'000'000) {
+                    const double error = std::hypot(cursor_sample_.x - move_origin_->first,
+                                                    cursor_sample_.y - move_origin_->second);
+                    calibration_state_.operation =
+                        std::string(move_protocol::status_name(move_result_.status)) +
+                        (error <= settings_.calibration.tolerance_px ? "; return verified"
+                                                                     : "; return outside tolerance");
+                    move_origin_.reset();
+                } else if (now - move_completed_at_ > 1'000'000'000) {
+                    calibration_state_.operation += "; return unverified (no feedback)";
+                    move_origin_.reset();
                 }
             }
         }
@@ -1468,8 +1538,9 @@ void App::pi_loop() {
 #endif
         const bool exclusive =
             calibration_state_.running || (move_request_ && !move_protocol::terminal(move_result_.status));
-        const bool use_curve = !calibration_only_ && !settings_.return_action.enabled &&
-                               settings_.humanization.uses_abcurves();
+        const auto aim_mode = settings_.flick.mode;
+        const bool use_curve = aim_mode == AimMode::tracking && !calibration_only_ &&
+                               !settings_.return_action.enabled && settings_.humanization.uses_abcurves();
         const bool use_trajectory = use_curve && settings_.humanization.uses_abcurves_trajectory();
         const bool motion_ok = use_trajectory || !settings_.direction.enabled || stats_.motion_available;
         const bool use_hand_history = use_curve && pi_udp;
@@ -1493,9 +1564,9 @@ void App::pi_loop() {
                                  : !curve_state.ready         ? "Loading ABCurves"
                                  : !have_history              ? "Waiting for Pi physical report history"
                                                               : "ABCurves ready";
-        bool active = !exclusive && !calibration_only_ && stats_.armed && !stats_.model_loading &&
-                      !stats_.benchmarking && !proxy_error && sender_ok && input_ok && motion_ok &&
-                      cursor_ok && activation_held(gate.state.physical, settings_);
+        bool active = aim_mode == AimMode::tracking && !exclusive && !calibration_only_ && stats_.armed &&
+                      !stats_.model_loading && !stats_.benchmarking && !proxy_error && sender_ok && input_ok &&
+                      motion_ok && cursor_ok && activation_held(gate.state.physical, settings_);
         if (active && can_request_history) {
             if (now >= history_due) {
                 const auto query_token = ++token;
@@ -1516,6 +1587,7 @@ void App::pi_loop() {
         if (exclusive) {
             stats_.active = false;
             stats_.status = calibration_state_.running ? calibration_state_.message
+                           : move_request_->flick()    ? "Flick: " + calibration_state_.operation
                                                        : "Move and return: " + calibration_state_.operation;
             reset_controller();
             continue;
@@ -1529,6 +1601,70 @@ void App::pi_loop() {
                 injected_.release_all(ReleaseReason::manual, true);
         }
         stats_.active = active;
+        if (aim_mode != AimMode::tracking) {
+            stats_.assist_strength = 0;
+            const bool supported = move_capabilities_.ready && move_capabilities_.flick() &&
+                now - capabilities_at_ < 500'000'000 && gate.state.kind == Telemetry::Kind::upt3 &&
+                gate.state.server == move_capabilities_.epoch &&
+                gate.state.motion_generation == move_capabilities_.generation;
+            const bool steps_supported = !settings_.flick.step_px || move_capabilities_.pixel_steps();
+            const bool silent = aim_mode == AimMode::silent;
+            const auto buttons = move_capabilities_.buttons;
+            const bool buttons_supported = (buttons & (1u << (settings_.flick.button - 1))) &&
+                                           (!silent || (buttons & 1));
+            stats_.status = !stats_.error.empty() ? "Error - stop and restart"
+                            : !stats_.armed       ? "Disarmed"
+                            : !sender_ok          ? "Waiting for fresh capture"
+                            : !input_ok           ? "Waiting for fresh mouse input"
+                            : !supported          ? "Waiting for a Pi with timed flick support"
+                            : !steps_supported    ? "Waiting for a Pi with flick step support"
+                            : !buttons_supported  ? "Select a flick button supported by the Pi mouse"
+                            : now < flick_ready_at ? "Flick cooldown"
+                                                    : "Armed - tap the flick button";
+            if (flick_tap != epoch_ || !stats_.armed || !sender_ok || !input_ok || !supported || !steps_supported ||
+                !buttons_supported || have_error || proxy_error || protocol_error || gate.state.physical ||
+                now < flick_ready_at)
+                continue;
+            const auto max_age_ns = int64_t(settings_.max_age_ms) * 1'000'000;
+            const auto deadline = result_ && result_->deadline && result_->epoch == epoch_
+                ? std::min(result_->deadline, result_->frame->first_ns + max_age_ns) : 0;
+            if (now >= deadline) {
+                stats_.flick_status = "No fresh detection at activation";
+                continue;
+            }
+            const auto& r = *result_;
+            const auto& h = r.frame->header;
+            const auto target = controller.update(r.detections, h.width, h.height, settings_, gate.state,
+                                                  now, {}, h.capture_ns, r.colors.get(), true);
+            if (!target.target) {
+                stats_.flick_status = "No eligible target";
+                continue;
+            }
+            // The telemetry snapshot was taken before we received it. This is a conservative
+            // proxy-clock deadline and remains valid even if an Execute is delayed or retried.
+            const auto remaining = uint64_t(deadline - telemetry_received);
+            const auto selected_at = now_ns();
+            if (selected_at >= deadline || gate.state.sample_ns > UINT64_MAX - remaining) {
+                stats_.flick_status = "Detection expired before submission";
+                continue;
+            }
+            if (!input_fresh(selected_at)) {
+                stats_.flick_status = "Mouse telemetry expired before submission";
+                continue;
+            }
+            try {
+                submit_target_locked(r, target, silent ? 1 : 0,
+                                     silent && settings_.flick.verified_target, now,
+                                     gate.state.sample_ns + remaining);
+                flick_ready_at = now + int64_t(settings_.flick.cooldown_ms) * 1'000'000;
+                stats_.flick_status = "Submitting";
+                if (preview_.frame && preview_.frame->header.sequence == h.sequence)
+                    preview_.correction = target;
+            } catch (const std::exception& e) {
+                stats_.flick_status = e.what();
+            }
+            continue;
+        }
         stats_.status = !stats_.error.empty() ? "Error - stop and restart"
                         : !sender_ok    ? (settings_.frame_source == "local" ? "Waiting for local capture"
                                                                              : "Waiting for capture sender")
@@ -1789,33 +1925,8 @@ void App::pi_loop() {
         if (settings_.return_action.enabled) {
             if (!action_latched_) {
                 try {
-                    if (!calibration_compatible_locked())
-                        throw std::runtime_error("Verify a compatible calibration first");
-                    const auto& record = settings_.calibration;
-                    double dx = correction.aim_x - (settings_.reference_x < 0 ? r.frame->header.width / 2.0
-                                                                              : settings_.reference_x);
-                    double dy = correction.aim_y - (settings_.reference_y < 0 ? r.frame->header.height / 2.0
-                                                                              : settings_.reference_y);
-                    if (record.context == 0) {
-                        if (!cursor_sample_.valid() || now - cursor_received_ > 100'000'000 ||
-                            !cursor_sample_.has_frame() ||
-                            cursor_sample_.frame_sequence != r.frame->header.sequence)
-                            throw std::runtime_error("Waiting for cursor feedback matching the target frame");
-                        dx = cursor_sample_.crop_left + correction.aim_x - cursor_sample_.x;
-                        dy = cursor_sample_.crop_top + correction.aim_y - cursor_sample_.y;
-                    }
-                    if (settings_.return_action.verified_target && record.context != 0)
-                        throw std::runtime_error(
-                            "Verification before clicking requires desktop cursor feedback");
-                    auto counts = calibrated_counts(record, dx, dy);
-                    submit_move_locked(counts.first, counts.second, settings_.return_action.button,
-                                       settings_.return_action.verified_target);
-                    if (record.context == 0) {
-                        move_origin_ = std::pair<double, double>{cursor_sample_.x, cursor_sample_.y};
-                        if (settings_.return_action.verified_target)
-                            move_target_ =
-                                std::pair<double, double>{cursor_sample_.x + dx, cursor_sample_.y + dy};
-                    }
+                    submit_target_locked(r, correction, settings_.return_action.button,
+                                         settings_.return_action.verified_target, now);
                     action_latched_ = true;
                     stats_.armed = false;
                     stats_.active = false;

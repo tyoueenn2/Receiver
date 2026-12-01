@@ -12,10 +12,13 @@ void loopback(const Settings& s) {
 }
 json snapshot(App& app) {
     const auto s = app.stats();
+    const auto calibration = app.calibration_status();
+    const auto& move = calibration.action;
     return {{"running", s.running},
             {"armed", s.armed},
             {"active", s.active},
             {"pi_ready", s.pi_ready},
+            {"physical", s.physical},
             {"synchronized", s.synchronized},
             {"loading", s.model_loading},
             {"benchmarking", s.benchmarking},
@@ -26,6 +29,7 @@ json snapshot(App& app) {
             {"classes", s.model_classes},
             {"settings", settings_json(app.settings())},
             {"inferred", s.inferred},
+            {"detection_frames", s.detection_frames},
             {"completed", s.network.completed},
             {"invalid", s.network.invalid},
             {"stale", s.stale},
@@ -34,6 +38,14 @@ json snapshot(App& app) {
             {"collected_frames", s.collected_frames},
             {"collection_error", s.collection_error},
             {"trigger_status", s.trigger_status},
+            {"flick_status", s.flick_status},
+            {"flick_supported", calibration.flick_supported},
+            {"flick_steps_supported", calibration.flick_steps_supported},
+            {"move_active", calibration.operation_active},
+            {"move_command", move.command},
+            {"move_status", uint8_t(move.status)},
+            {"move_flags", move.flags},
+            {"move_residual", {move.residual_x, move.residual_y}},
             {"persistent", s.injection.persistent_mask},
             {"release_state", s.injection.last_release_all_state},
             {"release_reason", s.injection.last_release_reason},
@@ -75,6 +87,8 @@ int main(int argc, char** argv) {
                     app.benchmark(PerformanceGoal::balanced);
                 else if (op == "cancel")
                     app.cancel_benchmark();
+                else if (op == "cancel_flick")
+                    app.cancel_flick();
                 else if (op == "stop") {
                     app.stop();
                     finish = true;

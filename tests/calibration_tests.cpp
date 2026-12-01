@@ -30,11 +30,27 @@ int main() {
         Settings settings;
         settings.calibration = record;
         settings.return_action.enabled = true;
+        settings.flick = {AimMode::silent, 5, 20, 128, 500, 4, 20, 3, true, 7};
         auto path = temporary.path / "calibration.json";
         save_settings(settings, path.string());
         auto restored = load_settings(path.string());
         CHECK(restored.calibration.verified && restored.calibration.yy == record.yy &&
               restored.return_action.enabled);
+        CHECK(restored.flick == settings.flick);
+        CHECK(settings_from_json(nlohmann::json::object()).flick.mode == AimMode::tracking);
+        CHECK(settings_from_json({{"flick", {{"mode", 1}}}}).flick.step_px == 0);
+        auto invalid_flick = restored;
+        invalid_flick.flick.button = 1;
+        test::rejects([&] { validate(invalid_flick); });
+        invalid_flick = restored;
+        invalid_flick.flick.duration_ms = 201;
+        test::rejects([&] { validate(invalid_flick); });
+        invalid_flick = restored;
+        invalid_flick.flick.step_px = -1;
+        test::rejects([&] { validate(invalid_flick); });
+        invalid_flick = restored;
+        invalid_flick.mouse_backend = 1;
+        test::rejects([&] { validate(invalid_flick); });
         auto invalid = record;
         invalid.xy = invalid.xx;
         invalid.yy = invalid.yx;
@@ -56,6 +72,27 @@ int main() {
         for (size_t n = 0; n < wire.size(); ++n)
             CHECK(!move_protocol::parse(wire.data(), n, decoded));
         wire[70] = 1;
+        CHECK(!move_protocol::parse(wire.data(), wire.size(), decoded));
+        request.flags = move_protocol::timed_flick;
+        request.duration_us = 12'000;
+        request.expires_ns = 0x1122334455667788ull;
+        wire = move_protocol::packet(request);
+        CHECK(wire[6] == 2 && wire[70] == 0x2e && wire[71] == 0xe0 && wire[72] == 0x11 && wire[79] == 0x88);
+        CHECK(move_protocol::parse(wire.data(), wire.size(), decoded) && decoded.stays_at_target() &&
+              decoded.duration_us == 12'000 && decoded.expires_ns == 0x1122334455667788ull);
+        wire[6] |= move_protocol::midpoint;
+        CHECK(!move_protocol::parse(wire.data(), wire.size(), decoded));
+        wire[7] = 1;
+        CHECK(move_protocol::parse(wire.data(), wire.size(), decoded) && !decoded.stays_at_target());
+        request.step_fraction = 0x66666666; // 2/5, followed by a shorter last step.
+        wire = move_protocol::packet(request);
+        CHECK(wire.size() == 84 && wire[4] == 2 && wire[80] == 0x66 && wire[83] == 0x66);
+        CHECK(move_protocol::parse(wire.data(), wire.size(), decoded) && decoded.pixel_steps() == 3);
+        CHECK(decoded.step_position(-17, 1) == -7 && decoded.step_position(-17, 2) == -14 &&
+              decoded.step_position(-17, 3) == -17);
+        CHECK(!move_protocol::parse(wire.data(), 80, decoded));
+        request.step_fraction = 1;
+        wire = move_protocol::packet(request);
         CHECK(!move_protocol::parse(wire.data(), wire.size(), decoded));
         move_protocol::Ack ack;
         ack.session = 1;

@@ -23,7 +23,8 @@ class PiFixture {
                 if (count <= 0)
                     continue;
                 uint64_t session = 0, token = 0;
-                if (!move_protocol::parse_query(packet.data(), size_t(count), session, token)) {
+                move_protocol::Feature feature;
+                if (!move_protocol::parse_query(packet.data(), size_t(count), session, token, feature)) {
                     ++unexpected;
                     continue;
                 }
