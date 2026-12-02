@@ -2,7 +2,7 @@
 
 ## Receiver finds a Raspberry Pi
 
-End the session and choose **Connections > Find Raspberry Pi**. Receiver searches
+Stop the session and choose **Setup → Mouse output → Find Raspberry Pi**. Receiver searches
 for about two seconds. A single match is selected automatically. Multiple
 matches appear as **Use Pi ADDRESS:PORT** buttons. Selection switches to connected
 devices with Pi mouse output and saves `pi_ip` and `pi_port` to

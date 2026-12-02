@@ -25,10 +25,17 @@ def free_port():
     raise RuntimeError('No free UDP port for GUI smoke test')
 
 def main():
-    pages=['connections','models','activation','targeting','movement','auto-click',
-           'preview','data-capture','profiles','app','diagnostics']
+    labels = {
+        'connections': 'Setup', 'models': 'Model', 'preview': 'Preview', 'targeting': 'Targets',
+        'activation': 'When it runs', 'movement': 'Movement', 'auto-click': 'Triggerbot',
+        'silent-aim': 'Silent Aim',
+        'profiles': 'Profiles', 'data-capture': 'Save images', 'app': 'App settings',
+        'diagnostics': 'Diagnostics',
+    }
+    pages = list(labels)
     aliases=dict(setup='connections',detect='targeting',mouse='activation',human='movement',
-                 saved='profiles',settings='app',hub='diagnostics')
+                 saved='profiles',settings='app',hub='diagnostics',targets='targeting',triggerbot='auto-click',
+                 **{'mouse-control': 'activation', 'save-images': 'data-capture', 'app-settings': 'app'})
     parser=argparse.ArgumentParser()
     parser.add_argument('executable')
     parser.add_argument('--page',choices=pages+list(aliases),default='connections')
@@ -41,13 +48,17 @@ def main():
     cases=[(page,None,None,None) for page in (pages if args.all_pages else [args.page])]
     if args.search_checks:
         cases += [('connections',query,target,None) for query,target in
-                  [('prediction','targeting'),('smoothing','movement'),('abcurves','movement'),('spray','auto-click'),
+                  [('prediction','targeting'),('smoothing','movement'),('abcurves','movement'),
+                   ('triggerbot spray','auto-click'),('flick aim','activation'),
+                   ('silent aim','silent-aim'),('move, click, and return','silent-aim'),
                    ('dataset','data-capture'),('mouse sensitivity','movement'),
                    ('maximum frame age','activation'),('class preference','targeting'),
                    ('proximity','targeting'),('hsv','targeting'),('separate window','preview'),
                    ('setup file',['connections','profiles']),('python','connections'),
                    ('discover','connections'),
+                   ('mouse control',['activation','movement','auto-click','silent-aim']),
                    ('does-not-exist',None)]]
+        cases.append(('mouse-control',None,None,None))
     if args.preference_checks:
         cases += [('targeting',None,None,mode) for mode in ('global','near')]
     if args.color_checks:
@@ -82,6 +93,7 @@ def main():
             state=json.loads(Path('gui-smoke-state.json').read_text())
             assert not state['armed'], 'Browsing settings must keep assistance disarmed'
             assert state['navigation_overflow'] < 1, 'Every category must fit in the sidebar: '+str(state)
+            assert state['label'] == labels[state['page']], state
             if preference in ('only','hybrid'):
                 assert state['color_mode'] == (1 if preference == 'only' else 2), state
             elif preference:

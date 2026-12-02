@@ -8,18 +8,18 @@ and double-click **Start Demo.cmd**. On Linux, build the
 `python3 tools/ui_demo.py` from the repository root.
 
 The demo opens Receiver with sample video and a simulated mouse device. In the
-default demo setup, **Arm practice assistance** sends output to the simulator
-and leaves your mouse alone. Select **Disarm** to stop assistance. Closing
+default demo setup, **Enable mouse control** sends output to the simulator
+and leaves your mouse alone. Select **Disable mouse control** to stop output. Closing
 Receiver also stops the demo helpers.
 
-Use **Preview → Enable preview window** to check the incoming video in a
-separate, resizable window. The sidebar's **Find a setting** field can help you
+Use **Show preview** to check the incoming video in a separate, resizable
+window. The sidebar's **Search settings** field can help you
 find options such as preview, profiles, or diagnostics. See the
 [interface guide](technical/INTERFACE.md) for keyboard shortcuts and saved settings.
 
 ## Check live video in preview only
 
-Open **Connections** and save the sending computer's **Sender IPv4 address**.
+Open **Setup** and save the sending computer's **Sender IPv4 address**.
 Select **Start preview**, then start FrameSender with Receiver as its
 destination. **Waiting** means a complete frame has yet to arrive. **Live**
 means frames are arriving. **Stale** marks the last received image after updates
@@ -27,13 +27,13 @@ stop. Preview only opens the video connection with assistance off.
 
 ## Start a live session
 
-1. Stop the preview if it is running. In **Connections → Session settings**,
-   select **Switch to advanced session**, then choose **Use connected devices**.
-2. Under **Video source**, select **UDP sender** or **Local desktop capture
-   (Windows)**. For local capture, choose **Capture display**. For video from
+1. Stop the preview if it is running. In **Setup → Session settings**,
+   select **Switch to advanced session**, then choose **Live**.
+2. Under **Video input**, select **Network video (UDP)** or **Local desktop capture
+   (Windows)**. For local capture, choose **Display**. For video from
    another PC, follow the [FrameSender setup](technical/SENDER.md#automatic-capture-size).
-3. Choose your mouse output in **Connections**. Windows can use **This computer's
-   Windows mouse**. For a Raspberry Pi or MAKCU device, follow the
+3. Choose your **Mouse output** in **Setup**. Windows can use **Local Windows
+   mouse**. For a Raspberry Pi or MAKCU device, follow the
    [device setup guide](technical/SETUP.md).
 4. In **Model**, choose a compatible model. Downloadable builds support native
    `.pt` models after installing the [Python model runtime](technical/YOLO_OMNI.md).
@@ -41,11 +41,11 @@ stop. Preview only opens the video connection with assistance off.
 5. Select **Start session** and check the video preview and connection status before
    enabling assistance.
 
-Assistance starts off each time you launch Receiver. Use the session's
-**Arm** control to enable mouse output. With the default activation settings,
-hold your configured mouse button when you want assistance. Select **Disarm**
-or press **Delete** to stop it. On Linux, the **Delete** shortcut works while
-Receiver has focus.
+Mouse control starts disabled each time you launch Receiver. Select **Enable
+mouse control**, then hold the configured button to activate aim assist. Use
+**Mouse control → When it runs** to choose how aim assist activates. Select
+**Disable mouse control** or press **Delete** while Receiver has focus to stop
+output.
 
 To change addresses, ports, or the Python executable, see the
 [machine setup file](technical/MACHINE_SETUP.md). For display requirements, see

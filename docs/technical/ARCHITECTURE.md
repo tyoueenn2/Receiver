@@ -984,8 +984,8 @@ range, tolerance, and compatibility metadata. See
 
 ### Ordered transaction and feedback
 
-**Movement → Move, click, and return** has movement-only and click-and-return
-test controls for a supplied position. When **Use move, click, and return** is
+**Mouse control → Silent Aim → Legacy aim and return** has movement-only and click-and-return
+test controls for a supplied position. When **Enable legacy aim and return** is
 enabled, ordinary assistance submits one transaction against the current
 eligible model or color point and disarms after submission. Re-arming permits
 another action. The transaction takes exclusive ownership of synthetic output
@@ -1034,18 +1034,18 @@ See the [Receiver implementation](https://github.com/tyoueenn2/Receiver/blob/HEA
 
 ### Flick Aim and Silent Aim
 
-Use these modes with synthetic targets or in an offline aim trainer. Select **Activation > Aim mode**, choose **Flick Aim** or **Silent Aim**, then arm the session. The modes require a verified calibration, fresh capture and UPT3 mouse telemetry, and a Pi proxy that advertises timed flick support. Tracking remains the default for existing and new profiles.
+Use these modes with synthetic targets or in an offline aim trainer. For Flick Aim, choose **Mouse control → When it runs → Aim mode → Flick Aim**. For Silent Aim, open **Mouse control → Silent Aim** and select **Enable Silent Aim**. Use **Enable mouse control** after choosing a mode. The modes require a verified calibration, fresh capture and UPT3 mouse telemetry, and a Pi proxy that advertises timed flick support. Tracking remains the default for existing and new profiles.
 
 - **Flick Aim** moves to the current eligible detection and stops there.
 - **Silent Aim** uses the same outward movement, settles, sends one left-button press and release, then reverses the synthetic counts the USB writer recorded. Use a separate activation button. The application receives the outward and return reports and can display the movement.
 
 Tap the configured physical mouse button, then release it with the other buttons up. The Proxy passes the physical tap through to the target computer. The release selects the newest inference result that is still valid. A held button, an early tap during cooldown, or a tap during a transaction has no effect. Receiver rejects targets outside the measured calibration range or the configured displacement cap. A delayed command can start only before its capture freshness deadline on the Proxy. Try again with a fresh tap after a rejected action.
 
-Set the activation button, movement duration (0–200 ms), radial displacement cap in HID counts, and cooldown in **Activation**. A duration of zero sends the required reports at the available endpoint cadence. A nonzero duration paces a multi-report outward path. One-count movements can complete in one report. Endpoint backpressure can extend the duration. The cooldown begins at submission, and any active transaction continues to block activation until it ends. Silent Aim also has settle, hold, return delay, and optional desktop feedback verification settings. Desktop calibration requires cursor feedback matching the detection frame. Optional verification waits for new feedback after landing before authorizing the click.
+Set the activation button, movement duration (0–200 ms), radial displacement cap in HID counts, and cooldown on the page for the selected mode. A duration of zero sends the required reports at the available endpoint cadence. A nonzero duration paces a multi-report outward path. One-count movements can complete in one report. Endpoint backpressure can extend the duration. The cooldown begins at submission, and any active transaction continues to block activation until it ends. Silent Aim also has settle, hold, return delay, and optional desktop feedback verification settings. Desktop calibration requires cursor feedback matching the detection frame. Optional verification waits for new feedback after landing before authorizing the click.
 
 Set **Flick step size (px)** to a positive value to move toward the target in fixed pixel increments. For example, a 55 px displacement with 20 px steps uses two 20 px steps and a final 15 px step before any click. The Proxy rounds each position to the nearest HID count on each axis, so the actual pixel spacing depends on calibration and count resolution. A zero value uses automatic spacing and is the default for existing profiles. Pixel steps require a Proxy that advertises this feature. A path can contain up to 1024 steps, and the endpoint polling interval can extend the configured movement duration on longer paths.
 
-Tracking, ABCurves, automatic clicks, and the legacy move-click-return activation are suspended while either discrete mode is selected. Mode and timing changes disarm. **Cancel flick** asks the Proxy to skip any pending click. Silent Aim releases a started press and attempts to restore the known displacement on the same endpoint. Flick Aim stops at the written position. **Disarm**, Delete, emergency release, and shutdown stop synthetic output and request a release. Physical interruption, link loss, or USB failure may prevent a return. The Proxy keeps a release pending until the same or a compatible USB endpoint can accept it. After a physical interruption or a failed writer, verify position in the trainer before proceeding.
+Tracking, ABCurves, automatic clicks, and the legacy move-click-return activation are suspended while either discrete mode is selected. Mode and timing changes disarm. **Cancel flick** or **Cancel Silent Aim** asks the Proxy to skip any pending click. Silent Aim releases a started press and attempts to restore the known displacement on the same endpoint. Flick Aim stops at the written position. **Disable mouse control** or **Stop mouse output**, Delete, emergency release, and shutdown stop synthetic output and request a release. Physical interruption, link loss, or USB failure may prevent a return. The Proxy keeps a release pending until the same or a compatible USB endpoint can accept it. After a physical interruption or a failed writer, verify position in the trainer before proceeding.
 
 ## Settings, preview, and data capture
 
