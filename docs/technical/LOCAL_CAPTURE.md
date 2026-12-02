@@ -1,10 +1,9 @@
 # Local desktop capture
 
-On Windows 10/11, choose **Connections > Video source > Picture source**:
+On Windows 10/11, choose **Setup → Video input → Source**.
 
-- **UDP sender** uses the existing sender IP, frame port, ownership and clock-sync protocol.
-- **Local desktop capture** reads an attached display on this PC. Select **Capture
-  display** and use **Refresh displays** after changing display connections.
+- **Network video (UDP)** uses the existing sender IP, frame port, ownership and clock-sync protocol.
+- **Local desktop capture (Windows)** reads an attached display on this PC. Select **Display** and use **Refresh displays** after changing display connections.
 
 End the session before changing the source or display. Both choices are saved in
 profiles and app preferences, and retained when switching models. Existing

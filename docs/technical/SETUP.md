@@ -2,7 +2,7 @@
 
 ## Video input
 
-- On Windows, choose **Connections → Video source → Local desktop capture (Windows)**
+- On Windows, choose **Setup → Video input → Local desktop capture (Windows)**
   and select the display.
   See [Local desktop capture](LOCAL_CAPTURE.md) for system and display requirements.
 - For video from another PC, follow the [FrameSender setup](SENDER.md#automatic-capture-size).
@@ -12,14 +12,14 @@
 
 ## Mouse output
 
-- On Windows, choose **Connections → Mouse output → This computer's Windows mouse**
+- On Windows, choose **Setup → Mouse output → Local Windows mouse**
   to use the local mouse.
 - For Raspberry Pi output, install and run the separate
   [USB proxy](https://github.com/tyoueenn2/usb-proxy-udp) with output enabled.
   Confirm the [supported proxy versions](PI_COMPATIBILITY.md). In Receiver,
-  stop the session and select **Connections → Find Raspberry Pi** to discover
+  stop the session and select **Setup → Mouse output → Find Raspberry Pi** to discover
   and save its address. For manual setup, set `pi_ip` and `pi_port` in
-  `user-settings/setup.json` and reload the file in **Connections**. If the Pi
+  `user-settings/setup.json` and reload it under **Setup → Network and runtime settings**. If the Pi
   sets `USB_PROXY_PEER`, use the Receiver computer's IPv4 address.
 - For MAKCU, follow the [USB serial setup](MAKCU.md).
 

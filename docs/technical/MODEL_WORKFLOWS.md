@@ -65,8 +65,8 @@ Practice demo and interface smoke tests do not overwrite personal preferences.
 
 One-time network, serial port and Python installation settings live in
 [`user-settings/setup.json`](MACHINE_SETUP.md). This file overrides those fields
-in saved preferences, model snapshots and imported profiles. Reload it from
-Connections while stopped after editing; autosave never rewrites it.
+in saved preferences, model snapshots and imported profiles. After editing, stop the session and select **Setup → Network and runtime settings → Reload setup file**.
+Receiver saves session preferences separately.
 
 Each model has its own processing size, FPS limit, detection/class selection
 and control settings. Switching back restores those choices while preserving

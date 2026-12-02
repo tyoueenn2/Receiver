@@ -24,7 +24,7 @@ channels-last weights on CPU when oneDNN is available. TensorRT exports use
 the existing FP16 path.
 
 For the GUI, set these once in `user-settings/setup.json`, then choose
-**Connections > Reload setup file** while stopped. See [machine setup](MACHINE_SETUP.md).
+**Setup → Network and runtime settings → Reload setup file** while stopped. See [machine setup](MACHINE_SETUP.md).
 Headless tools use the same keys in their profile or the CLI options below.
 
 - `omni_python`: the environment's actual interpreter, such as

@@ -7,7 +7,7 @@ their latest saved preferences; a new installation starts with the defaults belo
 The demo and smoke tests do not read or write personal setup files.
 
 Edit the file in a text editor, end any active session, then choose
-**Connections > Reload setup file**, or restart Receiver. Connections shows the
+**Setup → Network and runtime settings → Reload setup file**, or restart Receiver. That section shows the
 file location and configured network endpoints. Invalid JSON, unknown keys and
 invalid values display an error; a failed reload retains the last accepted setup.
 
@@ -47,7 +47,7 @@ Use the GUI to select the session mode, video source, display, model, mouse
 output and preview.
 Practice temporarily uses loopback addresses without changing the setup file.
 
-**Connections > Find Raspberry Pi** can fill `pi_ip` and `pi_port` automatically.
+**Setup → Mouse output → Find Raspberry Pi** can fill `pi_ip` and `pi_port` automatically.
 Selecting a discovered proxy saves those fields to this file while preserving
 other edits. The search uses the configured `pi_port`. See [LAN discovery](DISCOVERY.md).
 

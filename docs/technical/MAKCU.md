@@ -6,9 +6,9 @@ the device's normal wiring. Close other applications using its control port.
 
 On Windows, set `makcu_port` in `user-settings/setup.json` to the control port
 shown in Device Manager, such as `COM3` or `COM12`. End the session and choose
-**Connections > Reload setup file**, then select **Mouse output > MAKCU (USB serial)**.
+**Setup → Network and runtime settings → Reload setup file**, then select **Mouse output > MAKCU (USB serial)**.
 Start the session and wait for MAKCU to connect. Select
-**Arm MAKCU assistance** when ready. With the default held-button activation,
+**Enable mouse control** when ready. With the default held-button activation,
 hold your configured physical button to use assistance.
 
 For headless operation, supply the serial device explicitly:

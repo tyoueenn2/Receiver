@@ -15,6 +15,7 @@
 #include <future>
 #include <imgui.h>
 #include <sstream>
+#include <string_view>
 #include <type_traits>
 #include <filesystem>
 #include <nlohmann/json.hpp>
@@ -47,7 +48,8 @@ enum class Page {
     preferences,
     auto_click,
     preview,
-    capture
+    capture,
+    silent_aim
 };
 struct PageInfo {
     Page page;
@@ -58,46 +60,54 @@ struct PageInfo {
     const char* keywords;
 };
 constexpr PageInfo settings_pages[] = {
-    {Page::connections, "connections", "Connections", "GET STARTED",
-     "Check the incoming video before choosing any device or model.",
-     "preview only live stale waiting raw sender setup file json reload python practice demo network ip address ports raspberry pi mouse backend "
-     "local windows capture udp display desktop makcu serial com usb discover find connect auto connector"},
-    {Page::models, "models", "Model", "GET STARTED",
+    {Page::connections, "connections", "Setup", "Session",
+     "Preview incoming video or configure a full session.",
+     "connections setup file json reload python runtime practice demo network ip address ports raspberry pi "
+     "mouse output backend video input local windows capture udp display desktop makcu serial com usb "
+     "discover find connect auto connector preview only sender ipv4"},
+    {Page::models, "models", "Model", "Session",
      "Load a detection model and choose its speed and input size.",
      "onnx pt engine runtime gpu fps performance benchmark image resolution inference"},
-    {Page::activation, "activation", "Activation", "ASSISTANCE",
-     "Choose when assistance runs and when it should pause.",
-     "aim keybind primary secondary button constant tracking continuous cursor frame age stop safety "
-     "maximum flick silent duration cooldown displacement training step size pixels"},
-    {Page::targeting, "targeting", "Targeting", "ASSISTANCE",
-     "Choose what to follow, where to aim, and how to track moving targets.",
-     "hsv color hybrid detection confidence class preference preferred head player proximity distance type "
-     "fov search radius sticky persistence prediction kalman lead offset "
-     "crosshair"},
-    {Page::movement, "movement", "Movement", "ASSISTANCE",
-     "Adjust sensitivity, smoothing, and the path of each mouse correction.",
-     "motion humanization ema gain speed deadzone curve bezier abcurves jitter noise direction strength maximum "
-     "correction limits response units counts"},
-    {Page::auto_click, "auto-click", "Auto click", "ASSISTANCE",
-     "Click automatically when a selected target stays under the crosshair.",
-     "trigger spray fire repeat interval delay press duration button mouse hold timing first"},
-    {Page::preview, "preview", "Preview", "WORKSPACE",
+    {Page::preview, "preview", "Preview", "Session",
      "Inspect the received image and customize its detection overlays.",
-     "display visual boxes fov circle confidence labels tracers color opacity border font lines detected "
+     "show display visual boxes fov circle confidence labels tracers color opacity border font lines detected "
      "targets search area label text size separate window popout detached"},
-    {Page::capture, "data-capture", "Data capture", "WORKSPACE",
-     "Save received images and optional training labels to a local folder.",
-     "dataset collection frames save images yolo auto label interval directory recording output"},
-    {Page::profiles, "profiles", "Profiles", "WORKSPACE",
+    {Page::targeting, "targeting", "Targets", "Controls",
+     "Choose what to follow, where to aim, and how to track moving targets.",
+     "targeting hsv color hybrid detection confidence class preference preferred head player proximity distance type "
+     "fov search radius target lock sticky persistence prediction kalman lead offset crosshair"},
+    {Page::activation, "activation", "When it runs", "Controls",
+     "Choose when mouse control runs and when it should pause.",
+     "activation aim mode aim assist tracking flick aim keybind primary secondary button constant tracking continuous cursor frame age "
+     "stop safety maximum"},
+    {Page::movement, "movement", "Movement", "Controls",
+     "Adjust sensitivity, smoothing, and the path of each mouse correction.",
+     "mouse control motion humanization abcurves ema gain speed deadzone curve bezier jitter noise directional direction "
+     "aim assist strength maximum correction limits response units counts calibrate calibration"},
+    {Page::auto_click, "auto-click", "Triggerbot", "Controls",
+     "Click automatically when a selected target stays under the crosshair.",
+     "mouse control auto-click auto click trigger spray fire repeat interval delay press duration button hold timing first"},
+    {Page::silent_aim, "silent-aim", "Silent Aim", "Controls",
+     "Move to a target, click once, and return to the starting position.",
+     "mouse control move, click, and return move,click,move snap single shot legacy calibration raspberry pi timing"},
+    {Page::profiles, "profiles", "Profiles", "Tools",
      "Save a setup, restore a profile, or import an Aimmy configuration.",
      "saved settings load open file json cfg import export configuration"},
-    {Page::preferences, "app", "App preferences", "WORKSPACE",
+    {Page::capture, "data-capture", "Save images", "Tools",
+     "Save received images and optional training labels to a local folder.",
+     "data capture dataset collection frames yolo auto label interval directory recording output"},
+    {Page::preferences, "app", "App settings", "Tools",
      "Customize this window and its keyboard shortcuts.",
-     "settings theme accent always top stream guard capture exclusion model switch hotkey"},
-    {Page::diagnostics, "diagnostics", "Diagnostics", "TOOLS",
+     "preferences theme accent always top stream guard capture exclusion model switch hotkey"},
+    {Page::diagnostics, "diagnostics", "Diagnostics", "Tools",
      "Run setup checks and inspect live connection and performance details.",
      "test hub troubleshooting timings latency metrics error reports logs telemetry"},
 };
+
+bool is_mouse_page(Page page) {
+    return page == Page::activation || page == Page::movement || page == Page::auto_click ||
+           page == Page::silent_aim;
+}
 
 bool input_string(const char* label, std::string& value) {
     std::array<char, 1024> b{};
@@ -120,7 +130,7 @@ void hint(const char* text) {
     ImGui::PopStyleColor();
     ImGui::PopFont();
 }
-void section(const char* title, const char* description) {
+void section(const char* title, const char* description = nullptr) {
     ImGui::Spacing();
     ImGui::PushFont(label_font);
     ImGui::PushStyleColor(ImGuiCol_Text, accent);
@@ -348,6 +358,7 @@ int run_gui(const std::string& options) {
     std::string notice;
 
     Page page = Page::connections;
+    Page mouse_page = Page::activation;
     std::array<char, 128> settings_search{};
     auto go_to = [&](Page destination) {
         page = destination;
@@ -361,17 +372,20 @@ int run_gui(const std::string& options) {
             std::snprintf(settings_search.data(), settings_search.size(), "%s", value.c_str());
         }
     }
-    for (const auto& item : settings_pages)
-        if (options.find(std::string("--page=") + item.slug) != std::string::npos)
-            page = item.page;
-    // Keep existing launch links compatible.
-    const std::pair<const char*, Page> aliases[] = {
-        {"setup", Page::connections}, {"detect", Page::targeting}, {"mouse", Page::activation},
-        {"human", Page::movement},    {"saved", Page::profiles},   {"settings", Page::preferences},
-        {"hub", Page::diagnostics}};
-    for (const auto& [name, destination] : aliases)
-        if (options.find(std::string("--page=") + name) != std::string::npos)
-            page = destination;
+    if (const auto start = options.find("--page="); start != std::string::npos) {
+        const auto value = options.substr(start + 7, options.find(' ', start) - (start + 7));
+        for (const auto& item : settings_pages)
+            if (value == item.slug)
+                page = item.page;
+        const std::pair<const char*, Page> aliases[] = {
+            {"setup", Page::connections}, {"detect", Page::targeting}, {"mouse", Page::activation},
+            {"human", Page::movement},    {"saved", Page::profiles},   {"settings", Page::preferences},
+            {"hub", Page::diagnostics},   {"targets", Page::targeting}, {"mouse-control", Page::activation},
+            {"save-images", Page::capture}, {"app-settings", Page::preferences}, {"triggerbot", Page::auto_click}};
+        for (const auto& [name, destination] : aliases)
+            if (value == name)
+                page = destination;
+    }
     if (smoke) {
         auto port = [&](const std::string& key, int current) {
             auto pos = options.find(key);
@@ -580,7 +594,7 @@ int run_gui(const std::string& options) {
                     notice = "No Pi found. Check the proxy is running on the same LAN, its UDP port, "
                              "firewall, and USB_PROXY_PEER setting.";
                 else
-                    notice = "Several Pi proxies found. Choose one in Connections.";
+                    notice = "Several Pi proxies found. Choose one in Setup.";
             } catch (const std::exception& e) {
                 error = e.what();
             }
@@ -658,32 +672,13 @@ int run_gui(const std::string& options) {
                                      : receiving ? "Live"
                                      : stats.video_complete_ns ? "Stale" : "Waiting";
         ImGui::PushFont(title_font);
-        ImGui::TextUnformatted("VISION");
-        ImGui::SameLine();
-        ImGui::TextColored(accent, "RECEIVER");
+        ImGui::TextUnformatted("Receiver");
         ImGui::PopFont();
-        if (passive_selected) {
-            hint("VIDEO WORKSPACE");
-        } else {
-            ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 230);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(simulate ? muted : accent, "%s",
-                               settings.color.mode == 1 ? "HSV COLOR"
-                               : simulate               ? "PRACTICE MODE"
-                               : settings.model.empty() ? "NO MODEL SELECTED"
-                                                        : "MODEL SELECTED");
-            hint("DEVICE SETUP  /  TARGETING  /  ASSISTANCE");
+        if (!passive_selected) {
+            ImGui::SameLine(0, 16);
+            hint(simulate ? "Practice mode" : "Live mode");
         }
-        ImGui::Spacing();
-        ImGui::PushStyleColor(ImGuiCol_Separator, accent);
-        ImGui::Separator();
-        ImGui::PopStyleColor();
-
-        std::vector<const PageInfo*> visible_pages;
-        for (const auto& item : settings_pages)
-            if (matches_settings(std::string(item.label) + " " + item.description + " " + item.keywords,
-                                 settings_search.data()))
-                visible_pages.push_back(&item);
+        bool cycle_pages = false;
         std::array<bool, 256> pressed{};
         for (int key = 8; key < 255; ++key) {
             const bool down = gui.key_down(key);
@@ -706,13 +701,7 @@ int run_gui(const std::string& options) {
                 if (pressed[0x1B])
                     capture_model_key = false;
             } else if (pressed['Q'] || pressed['E']) {
-                for (size_t i = 0; i < visible_pages.size(); ++i)
-                    if (page == visible_pages[i]->page) {
-                        page = visible_pages[(i + (pressed['E'] ? 1 : visible_pages.size() - 1)) %
-                                             visible_pages.size()]
-                                   ->page;
-                        break;
-                    }
+                cycle_pages = true;
             } else if (!passive_selected && settings.ui.model_switch &&
                        pressed[settings.ui.model_switch_key] && !busy() &&
                        !stats.model_loading && !stats.benchmarking) {
@@ -730,39 +719,43 @@ int run_gui(const std::string& options) {
                     notice = "Add a model in Model before using the switch key.";
             }
         }
+        const bool session_busy = stats.model_loading || stats.benchmarking || busy();
+        const bool output_operation = calibration_status.running || calibration_status.operation_active;
         const char* next_step =
-            passive_selected ? "Open Connections to see the incoming video."
-            : !stats.error.empty() ? "Something needs attention. Stop, check the details below, then try again."
-            : stats.model_loading || stats.benchmarking || busy()
-                ? "Getting ready. Loading a new model can take a few minutes."
-            : !stats.running
-                ? (settings.color.mode == 1
-                       ? "Choose Connections and the HSV range in Targeting, then start disarmed."
-                       : "Choose Connections and Model, then start the session. Assistance starts disarmed.")
+            passive_selected ? "Open Setup to see the incoming video."
+            : !stats.error.empty() ? "Stop the session and check the error below."
+            : stats.benchmarking  ? "Running the model benchmark..."
+            : stats.model_loading ? "Loading model..."
+            : busy()              ? "Updating session..."
+            : calibration_status.running ? "Calibrating mouse movement..."
+            : calibration_status.operation_active ? "Running a movement and return action..."
+            : !stats.running && simulate ? "Start practice to use example detections."
+            : !stats.running && settings.color.mode == 1
+                ? "Choose your devices in Setup and your color in Targets, then start."
+            : !stats.running && settings.model.empty()
+                ? "Choose your devices in Setup and load a model before starting."
+            : !stats.running ? "Start the session to receive video. Mouse control starts disabled."
             : !receiving && settings.frame_source == "local"
-                ? "Waiting for a fresh desktop image. Keep the capture region visible on the selected "
-                  "display."
-            : !receiving          ? "Waiting for pictures. Start the picture sender on the sending computer."
-            : !stats.synchronized ? "Pictures are arriving. Waiting for the sender's timing check."
+                ? "Waiting for video from the selected display."
+            : !receiving          ? "Waiting for video. Start FrameSender or another compatible sender."
+            : !stats.synchronized ? "Video is arriving. Waiting for the sender's timing check."
             : !stats.pi_ready && settings.mouse_backend == 1 ? "Waiting for the local Windows mouse reader."
             : !stats.pi_ready && settings.mouse_backend == 2
                 ? "Waiting for MAKCU. Check its USB connection and serial port."
-            : !stats.pi_ready ? "Waiting for the mouse device. Check the Pi address and install its receiver "
-                                "support update."
-            : settings.flick.mode != receiver::AimMode::tracking ? stats.status.c_str()
+            : !stats.pi_ready ? "Waiting for the Raspberry Pi. Check its address and proxy software."
+            : settings.flick.mode != receiver::AimMode::tracking && !stats.status.empty()
+                ? stats.status.c_str()
             : settings.direction.enabled && !stats.motion_available && settings.mouse_backend == 1
                 ? "Waiting for local physical mouse readings."
             : settings.direction.enabled && !stats.motion_available
                 ? "Waiting for physical mouse movement data. Install the Pi motion update or turn "
                   "direction-based help off."
-            : !stats.armed
-                ? "Session ready. Arm assistance to allow movement; use Preview to inspect the video first."
-            : !stats.active               ? "Assistance is armed. Activation settings determine when it runs."
-            : settings.mouse_backend == 1 ? "Local assistance is active. Press Delete to disarm."
-            : settings.mouse_backend == 2 ? "MAKCU assistance is active. Press Delete to disarm."
-            : simulate
-                ? "Practice is active. Commands go to the simulator; your real mouse is unaffected."
-                : "Mouse control is enabled. Movement requires a fresh picture and a matching detection.";
+            : !stats.armed && simulate && settings.mouse_backend != 0
+                ? "Practice is ready. Enabling mouse control moves the real mouse."
+            : !stats.armed ? "Session ready. You can inspect the video before enabling mouse control."
+            : !stats.active ? "Mouse control is enabled. Check When it runs for the activation settings."
+            : simulate && settings.mouse_backend == 0 ? "Mouse control is active on the simulator."
+                                                       : "Mouse control is active.";
         ImGui::BeginDisabled(busy() || test_hub.running() || !setup_ready || pi_search.valid());
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.13f, .46f, .80f, 1));
         if (passive_selected) {
@@ -796,33 +789,40 @@ int run_gui(const std::string& options) {
                                        [&, cfg, use_simulation] { app.start(cfg, use_simulation); });
             }
         } else {
-            if (ImGui::Button("End session", ImVec2(150, 34))) {
+            if (ImGui::Button("Stop session", ImVec2(150, 34))) {
                 app.arm(false);
                 operation = std::async(std::launch::async, [&] { app.stop(); });
             }
         }
         ImGui::PopStyleColor();
-        if (!passive_selected && stats.running) {
-            ImGui::SameLine(0, 20);
-            bool armed = stats.armed;
-            ImGui::BeginDisabled(stats.calibration_only || calibration_status.running ||
-                                 calibration_status.operation_active);
-            if (ImGui::Checkbox(settings.mouse_backend == 1   ? "Arm local assistance"
-                                : settings.mouse_backend == 2 ? "Arm MAKCU assistance"
-                                : simulate                    ? "Arm practice assistance"
-                                                              : "Arm assistance",
-                                &armed))
-                app.arm(armed);
-            ImGui::EndDisabled();
-        }
         ImGui::EndDisabled();
         if (!passive_selected) {
-            ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - 220);
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.22f, .11f, .15f, 1));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.40f, .15f, .20f, 1));
-            if (ImGui::Button("Disarm  [Delete]", ImVec2(220, 34)))
-                app.arm(false);
-            ImGui::PopStyleColor(2);
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!settings.preview && (session_busy || output_operation));
+            if (ImGui::Button("Show preview", ImVec2(0, 34))) {
+                if (separate_preview.handle())
+                    gui.show_preview(separate_preview);
+                else {
+                    settings.preview = true;
+                    changed = true;
+                }
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (stats.armed || output_operation) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.22f, .11f, .15f, 1));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(.40f, .15f, .20f, 1));
+                if (ImGui::Button(output_operation ? "Stop mouse output [Delete]" : "Disable mouse control [Delete]",
+                                  ImVec2(0, 34)))
+                    app.arm(false);
+                ImGui::PopStyleColor(2);
+            } else {
+                ImGui::BeginDisabled(!stats.running || session_busy || test_hub.running() || !setup_ready ||
+                                     pi_search.valid() || stats.calibration_only);
+                if (ImGui::Button("Enable mouse control", ImVec2(0, 34)))
+                    app.arm(true);
+                ImGui::EndDisabled();
+            }
         }
         if (!passive_selected || page != Page::connections)
             hint(next_step);
@@ -843,9 +843,9 @@ int run_gui(const std::string& options) {
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8, 4));
         ImGui::BeginChild("Settings navigation", ImVec2(190, body_height), ImGuiChildFlags_Borders);
         ImGui::SetNextItemWidth(-1);
-        ImGui::InputTextWithHint("##find-settings", "Find a setting...", settings_search.data(),
+        ImGui::InputTextWithHint("##find-settings", "Search settings", settings_search.data(),
                                  settings_search.size());
-        visible_pages.clear();
+        std::vector<const PageInfo*> visible_pages;
         for (const auto& item : settings_pages)
             if (matches_settings(std::string(item.label) + " " + item.description + " " + item.keywords,
                                  settings_search.data()))
@@ -854,22 +854,36 @@ int run_gui(const std::string& options) {
             std::none_of(visible_pages.begin(), visible_pages.end(),
                          [&](const auto* item) { return item->page == page; }))
             page = visible_pages.front()->page;
-        const char* last_group = nullptr;
+        if (cycle_pages && !ImGui::IsItemActive()) {
+            for (size_t i = 0; i < visible_pages.size(); ++i)
+                if (page == visible_pages[i]->page) {
+                    const size_t step = pressed['E'] ? 1 : visible_pages.size() - 1;
+                    page = visible_pages[(i + step) % visible_pages.size()]->page;
+                    break;
+                }
+        }
+        if (is_mouse_page(page))
+            mouse_page = page;
+        const bool searching = settings_search[0] != '\0';
+        std::string_view last_group;
         ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0, .5f));
         for (const auto* item : visible_pages) {
-            if (!last_group || std::string(last_group) != item->group) {
+            const bool mouse_menu = !searching && is_mouse_page(item->page);
+            if (mouse_menu && item->page != Page::activation)
+                continue;
+            if (!searching && last_group != item->group) {
                 ImGui::Spacing();
                 ImGui::PushFont(detail_font);
                 ImGui::TextDisabled("%s", item->group);
                 ImGui::PopFont();
                 last_group = item->group;
             }
-            const bool selected = item->page == page;
+            const bool selected = mouse_menu ? is_mouse_page(page) : item->page == page;
             ImGui::PushStyleColor(ImGuiCol_Button,
                                   selected ? ImVec4(.08f, .16f, .25f, 1) : ImVec4(0, 0, 0, 0));
             ImGui::PushStyleColor(ImGuiCol_Text, selected ? style.Colors[ImGuiCol_Text] : muted);
-            if (ImGui::Button(item->label, ImVec2(-1, 25)))
-                page = item->page;
+            if (ImGui::Button(mouse_menu ? "Mouse control" : item->label, ImVec2(-1, 27)))
+                page = mouse_menu ? mouse_page : item->page;
             if (selected) {
                 const auto a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
                 ImGui::GetWindowDrawList()->AddLine(a, ImVec2(a.x, b.y),
@@ -878,30 +892,46 @@ int run_gui(const std::string& options) {
             ImGui::PopStyleColor(2);
         }
         ImGui::PopStyleVar();
-        if (visible_pages.empty()) {
-            hint("No matching category.");
-            if (ImGui::Button("Clear search"))
-                settings_search.fill(0);
-        }
+        if (visible_pages.empty())
+            hint("No matching pages.");
+        if (searching && ImGui::Button("Clear search"))
+            settings_search.fill(0);
         const float navigation_overflow = ImGui::GetScrollMaxY();
         ImGui::EndChild();
         ImGui::PopStyleVar(2);
         ImGui::SameLine();
-        const Page rendered_page = page;
-        bool passive_wide_layout = false;
-        const std::string controls_id = "Settings content##" + std::to_string(static_cast<int>(page));
-        ImGui::BeginChild(controls_id.c_str(), ImVec2(0, body_height), ImGuiChildFlags_Borders);
-        ImGui::PushItemWidth(-1);
+        ImGui::BeginChild("Settings panel", ImVec2(0, body_height), ImGuiChildFlags_Borders,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         for (const auto& item : settings_pages)
             if (item.page == page) {
                 ImGui::PushFont(title_font);
-                ImGui::TextUnformatted(item.label);
+                ImGui::TextUnformatted(is_mouse_page(page) ? "Mouse control" : item.label);
                 ImGui::PopFont();
-                hint(item.description);
-                ImGui::Spacing();
-                ImGui::Separator();
                 break;
             }
+        if (is_mouse_page(page)) {
+            bool first = true;
+            for (const auto& item : settings_pages) {
+                if (!is_mouse_page(item.page))
+                    continue;
+                if (!first)
+                    ImGui::SameLine();
+                first = false;
+                const bool selected = item.page == page;
+                if (selected)
+                    ImGui::PushStyleColor(ImGuiCol_Button, style.Colors[ImGuiCol_HeaderActive]);
+                if (ImGui::Button(item.label))
+                    go_to(item.page);
+                if (selected)
+                    ImGui::PopStyleColor();
+            }
+        }
+        ImGui::Separator();
+        const Page rendered_page = page;
+        bool passive_wide_layout = false;
+        const std::string controls_id = "Settings content##" + std::to_string(static_cast<int>(page));
+        ImGui::BeginChild(controls_id.c_str(), ImVec2(0, 0));
+        ImGui::PushItemWidth(-1);
         if (rendered_page == Page::connections && passive_selected) {
             const auto configured = preferences.apply_setup(settings);
             const bool wide = passive_wide_layout = ImGui::GetContentRegionAvail().x >= 820.f;
@@ -1058,30 +1088,71 @@ int run_gui(const std::string& options) {
             }
             ImGui::EndDisabled();
             if (stats.running)
-                hint("End the session to switch.");
+                hint("Stop the session to switch.");
         }
 
         if (rendered_page == Page::connections && !passive_selected) {
-
-            const bool columns = setting_columns("Connections groups");
-            section("Session mode", "Practice with simulated devices, or connect a live video feed.");
-            ImGui::BeginDisabled(stats.running || busy());
-            if (ImGui::RadioButton("Practice with simulated devices", simulate)) {
+            section("Session mode");
+            ImGui::BeginDisabled(stats.running || busy() || pi_search.valid());
+            if (ImGui::RadioButton("Practice", simulate)) {
                 simulate = true;
                 mark_preferences();
             }
-            if (ImGui::RadioButton("Use connected devices", !simulate)) {
+            ImGui::SameLine();
+            if (ImGui::RadioButton("Live", !simulate)) {
                 simulate = false;
                 mark_preferences();
             }
-            section("Mouse output", "Choose which device receives the corrections.");
-            const char* outputs[] = {"Raspberry Pi / simulated Pi", "This computer's Windows mouse", "MAKCU (USB serial)"};
-            if (platform_combo("Output device", &settings.mouse_backend, outputs, 3, 1)) {
+            if (simulate)
+                hint("Practice uses example detections. Choose the simulated Raspberry Pi to keep mouse output simulated.");
+            else
+                hint("Live uses your video and detects targets with a model or color range.");
+
+            const bool columns = setting_columns("Device setup");
+            section("Video input");
+            int source = settings.frame_source == "local" ? 1 : 0;
+            const char* sources[] = {"Network video (UDP)", "Local desktop capture (Windows)"};
+            if (platform_combo("Source", &source, sources, 2, 1)) {
+                settings.frame_source = source ? "local" : "udp";
+                changed = true;
+            }
+            if (settings.frame_source == "local") {
+                if (ImGui::Button("Refresh displays") || !capture_displays_loaded) {
+                    capture_displays_loaded = true;
+                    try {
+                        capture_displays = receiver::capture_outputs();
+                    } catch (const std::exception& e) {
+                        error = e.what();
+                    }
+                }
+                std::string selected = "Display " + std::to_string(settings.capture_output);
+                for (const auto& display : capture_displays)
+                    if (display.index == settings.capture_output)
+                        selected += " (" + display.name + ")";
+                if (begin_combo("Display", selected.c_str())) {
+                    for (const auto& display : capture_displays) {
+                        auto label = std::to_string(display.index) + ": " + display.name + "  " +
+                                     std::to_string(display.width) + " x " + std::to_string(display.height);
+                        if (ImGui::Selectable(label.c_str(), display.index == settings.capture_output)) {
+                            settings.capture_output = display.index;
+                            changed = true;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                hint("Captures a centered square at the model's input size. Keep Receiver outside that area.");
+            } else {
+                hint("Use FrameSender or a compatible sender on the computer supplying video.");
+            }
+            if (columns)
+                ImGui::TableNextColumn();
+            section("Mouse output");
+            const char* outputs[] = {simulate ? "Simulated Raspberry Pi" : "Raspberry Pi",
+                                     "Local Windows mouse", "MAKCU (USB serial)"};
+            if (platform_combo("Device", &settings.mouse_backend, outputs, 3, 1)) {
                 settings.activation_button = 2;
                 settings.secondary_button = 0;
                 settings.tracking.fov_button = 1;
-                if (settings.mouse_backend != 0)
-                    settings.flick.mode = receiver::AimMode::tracking;
                 if (settings.mouse_backend == 2)
                     settings.direction.enabled = false;
                 changed = true;
@@ -1092,12 +1163,10 @@ int run_gui(const std::string& options) {
                          ? "Set the MAKCU control port in setup.json, such as COM3."
                          : "Set the MAKCU control port in setup.json, such as /dev/ttyACM0. "
                            "Your user needs serial-port access.");
-                hint("Close other MAKCU apps. Arming sends real mouse movement, "
-                     "including with practice pictures.");
-            } else if (settings.mouse_backend == 1)
-                hint("Windows output moves this computer's real cursor when assistance is armed.");
-            if (!windows_desktop)
-                hint("Linux supports Pi and MAKCU output. Local Windows mouse output is unavailable.");
+                hint("Close other MAKCU apps. Enabling mouse control moves the connected mouse, even in practice.");
+            } else if (settings.mouse_backend == 1) {
+                hint("Enabling mouse control moves this computer's mouse, even in practice.");
+            }
             ImGui::BeginDisabled(pi_search.valid() || smoke || demo || !setup_ready);
             if (ImGui::Button(pi_search.valid() ? "Searching for Pi..." : "Find Raspberry Pi")) {
                 found_pis.clear();
@@ -1116,92 +1185,51 @@ int run_gui(const std::string& options) {
                     break;
                 }
             }
-            hint("Finds Pi proxies on the same LAN and saves the selected address to setup.json.");
             if (columns)
-                ImGui::TableNextColumn();
-            section("Video source", "Capture this computer's desktop or receive pictures over UDP.");
-            int source = settings.frame_source == "local" ? 1 : 0;
-            const char* sources[] = {"UDP sender", "Local desktop capture (Windows)"};
-            if (platform_combo("Picture source", &source, sources, 2, 1)) {
-                settings.frame_source = source ? "local" : "udp";
-                changed = true;
-            }
-            if (!windows_desktop)
-                hint("On Linux, receive video over UDP from FrameSender or another compatible sender.");
-            if (settings.frame_source == "local") {
-                if (ImGui::Button("Refresh displays") || !capture_displays_loaded) {
-                    capture_displays_loaded = true;
+                ImGui::EndTable();
+            ImGui::EndDisabled();
+            if (stats.running || busy())
+                hint("Stop the session to change devices or switch modes.");
+            else if (simulate && settings.frame_source == "udp")
+                hint(windows_desktop ? "Use Start Demo.cmd to launch the sample video and simulated Pi."
+                                     : "Use python3 tools/ui_demo.py to launch the sample video and simulated Pi.");
+
+            ImGui::Spacing();
+            if (ImGui::Button("Choose model"))
+                go_to(Page::models);
+            ImGui::SameLine();
+            if (ImGui::Button("Choose targets"))
+                go_to(Page::targeting);
+
+            ImGui::Spacing();
+            if (!setup_ready)
+                ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+            if (ImGui::CollapsingHeader("Network and runtime settings")) {
+                ImGui::TextWrapped("%s", preferences.setup_path().string().c_str());
+                // Show the configured endpoints even when practice uses loopback addresses.
+                const auto configured = preferences.apply_setup(previous_settings);
+                if (settings.frame_source == "udp")
+                    ImGui::TextWrapped("Video: %s -> %s:%d", configured.sender_ip.c_str(),
+                                       configured.bind_ip.c_str(), configured.frame_port);
+                if (settings.mouse_backend == 0)
+                    ImGui::TextWrapped("Pi: %s:%d", configured.pi_ip.c_str(), configured.pi_port);
+                ImGui::BeginDisabled(stats.running || busy() || smoke || demo || pi_search.valid());
+                if (ImGui::Button("Reload setup file")) {
                     try {
-                        capture_displays = receiver::capture_outputs();
+                        settings = preferences.reload_setup(settings);
+                        setup_ready = true;
+                        mark_preferences();
+                        notice = "Setup reloaded. Mouse control is disabled.";
+                        error.clear();
                     } catch (const std::exception& e) {
                         error = e.what();
                     }
                 }
-                std::string selected = "Display " + std::to_string(settings.capture_output);
-                for (const auto& display : capture_displays)
-                    if (display.index == settings.capture_output)
-                        selected += " (" + display.name + ")";
-                if (ImGui::BeginCombo("Capture display", selected.c_str())) {
-                    for (const auto& display : capture_displays) {
-                        auto label = std::to_string(display.index) + ": " + display.name + "  " +
-                                     std::to_string(display.width) + " x " + std::to_string(display.height);
-                        if (ImGui::Selectable(label.c_str(), display.index == settings.capture_output)) {
-                            settings.capture_output = display.index;
-                            changed = true;
-                        }
-                    }
-                    ImGui::EndCombo();
-                }
-                hint("Captures an exact center crop matching the model input size. Keep Receiver outside "
-                     "that region. No separate sender is needed.");
+                ImGui::EndDisabled();
+                hint("Edit this file to change network addresses, ports, or Python settings. Reload it while stopped.");
+                if (discovery_beacon && !discovery_beacon->error().empty())
+                    hint(discovery_beacon->error().c_str());
             }
-            if (simulate) {
-                hint(settings.mouse_backend == 2
-                         ? "Practice uses example detections. MAKCU still controls the real connected mouse."
-                     : settings.frame_source == "local"
-                         ? "Practice uses desktop images with example detections and a simulated Pi."
-                         : windows_desktop
-                         ? "Run Start Demo.cmd to launch the example video sender and simulated Pi."
-                         : "Run python3 tools/ui_demo.py to launch the example video sender and simulated Pi.");
-            }
-            ImGui::EndDisabled();
-            if (stats.running || busy())
-                hint("End the session before changing connections.");
-            section("Machine setup", "Set network addresses, ports, and Python runtime once in this file.");
-            ImGui::TextWrapped("%s", preferences.setup_path().string().c_str());
-            // Show the configured endpoints even when practice uses loopback addresses.
-            const auto configured = preferences.apply_setup(previous_settings);
-            if (settings.frame_source == "udp")
-                ImGui::TextWrapped("Video: %s -> %s:%d", configured.sender_ip.c_str(),
-                                   configured.bind_ip.c_str(), configured.frame_port);
-            if (settings.mouse_backend == 0)
-                ImGui::TextWrapped("Pi: %s:%d", configured.pi_ip.c_str(), configured.pi_port);
-            ImGui::BeginDisabled(stats.running || busy() || smoke || demo || pi_search.valid());
-            if (ImGui::Button("Reload setup file")) {
-                try {
-                    settings = preferences.reload_setup(settings);
-                    setup_ready = true;
-                    mark_preferences();
-                    notice = "Machine setup reloaded. Assistance is off.";
-                    error.clear();
-                } catch (const std::exception& e) {
-                    error = e.what();
-                }
-            }
-            ImGui::EndDisabled();
-            hint("Edit the file in a text editor, then reload it while the session is stopped. "
-                 "Model and profile changes keep this setup.");
-            if (discovery_beacon && !discovery_beacon->error().empty())
-                hint(discovery_beacon->error().c_str());
-            section("Next step", "Choose a model for live detection, then start the session. Preview works "
-                                 "while assistance is disarmed.");
-            if (ImGui::Button("Choose model"))
-                go_to(Page::models);
-            ImGui::SameLine();
-            if (ImGui::Button("Open preview"))
-                go_to(Page::preview);
-            if (columns)
-                ImGui::EndTable();
         }
 
         if (rendered_page == Page::models) {
@@ -1262,7 +1290,7 @@ int run_gui(const std::string& options) {
                     hint("Allows two UDP frames in flight. Compare throughput and capture age on your GPU.");
                 }
                 hint("Python paths and the PyTorch device are configured in user-settings/setup.json. "
-                     "Reload it from Connections after editing.");
+                     "Reload it from Setup after editing.");
                 input_string("Model metadata file", settings.metadata);
                 if (ImGui::IsItemDeactivatedAfterEdit())
                     changed = true;
@@ -1333,73 +1361,84 @@ int run_gui(const std::string& options) {
                 ImGui::EndTable();
         }
 
+        const auto set_aim_mode = [&](receiver::AimMode mode) {
+            settings.flick.mode = mode;
+            if (mode == receiver::AimMode::silent && settings.flick.button == 1)
+                settings.flick.button = 4;
+            changed = true;
+        };
+        const auto discrete_aim_settings = [&](bool silent) {
+            auto& flick = settings.flick;
+            ImGui::BeginDisabled(calibration_status.running || calibration_status.operation_active);
+            const int first_button = silent ? 2 : 1;
+            int button = flick.button - first_button;
+            if (combo("Activation button", &button, mouse_buttons + (first_button - 1),
+                      9 - first_button)) {
+                flick.button = button + first_button;
+                changed = true;
+            }
+            changed |= slider_int("Movement duration", &flick.duration_ms, 0, 200, "%d ms");
+            if (number_input("Flick step size (px)", &flick.step_px, 1, 10)) {
+                flick.step_px = std::clamp(flick.step_px, 0, receiver::FlickSettings::max_step_px);
+                changed = true;
+            }
+            hint("0 uses automatic spacing.");
+            changed |= slider_int("Maximum displacement", &flick.max_counts, 1, 32767, "%d counts");
+            changed |= slider_int("Cooldown", &flick.cooldown_ms, 0, 5000, "%d ms");
+            if (silent) {
+                changed |= slider_int("Settle before click", &flick.settle_ms, 0, 1000, "%d ms");
+                changed |= slider_int("Left-button hold", &flick.press_ms, 1, 1000, "%d ms");
+                changed |= slider_int("Delay before return", &flick.return_delay_ms, 0, 1000, "%d ms");
+                changed |= ImGui::Checkbox("Verify desktop position before clicking", &flick.verified_target);
+            }
+            ImGui::EndDisabled();
+            if (calibration_status.operation_active && !calibration_status.running &&
+                ImGui::Button(silent ? "Cancel Silent Aim" : "Cancel flick"))
+                app.cancel_flick();
+            if (!stats.flick_status.empty())
+                ImGui::TextWrapped("Last action: %s", stats.flick_status.c_str());
+            if (!calibration_status.error.empty())
+                hint(calibration_status.error.c_str());
+            if (stats.running && !calibration_status.flick_supported)
+                hint("Waiting for a proxy with timed flick support.");
+            else if (stats.running && flick.step_px && !calibration_status.flick_steps_supported)
+                hint("Waiting for a proxy with pixel step support.");
+        };
+
         if (rendered_page == Page::activation) {
 
             const bool columns = setting_columns("Activation groups");
             int aim_mode = static_cast<int>(settings.flick.mode);
             ImGui::BeginDisabled(settings.mouse_backend != 0 || calibration_status.running ||
                                  calibration_status.operation_active);
-            if (combo("Aim mode", &aim_mode, "Tracking\0Flick Aim\0Silent Aim\0")) {
-                settings.flick.mode = static_cast<receiver::AimMode>(aim_mode);
-                if (settings.flick.mode == receiver::AimMode::silent && settings.flick.button == 1)
-                    settings.flick.button = 4;
-                changed = true;
+            if (combo("Aim mode", &aim_mode, "Aim assist\0Flick Aim\0Silent Aim\0")) {
+                set_aim_mode(static_cast<receiver::AimMode>(aim_mode));
+                if (settings.flick.mode == receiver::AimMode::silent)
+                    go_to(Page::silent_aim);
             }
             ImGui::EndDisabled();
             const bool flick_mode = settings.flick.mode != receiver::AimMode::tracking;
             if (settings.mouse_backend != 0)
                 hint("Flick Aim and Silent Aim require Pi UDP output.");
-            if (flick_mode) {
-                auto& flick = settings.flick;
-                const bool silent = flick.mode == receiver::AimMode::silent;
-                hint(silent ? "Tap to flick to the selected target, left-click once, and return."
-                            : "Tap to flick to the selected target and stop there.");
-                ImGui::BeginDisabled(calibration_status.running || calibration_status.operation_active);
-                const int first_button = silent ? 2 : 1;
-                int button = flick.button - first_button;
-                if (combo("Flick activation button", &button, mouse_buttons + (first_button - 1),
-                          9 - first_button)) {
-                    flick.button = button + first_button;
-                    changed = true;
-                }
-                changed |= slider_int("Movement duration", &flick.duration_ms, 0, 200, "%d ms");
-                if (number_input("Flick step size (px)", &flick.step_px, 1, 10)) {
-                    flick.step_px = std::clamp(flick.step_px, 0, receiver::FlickSettings::max_step_px);
-                    changed = true;
-                }
-                hint("0 uses automatic spacing.");
-                changed |= slider_int("Maximum displacement", &flick.max_counts, 1, 32767, "%d counts");
-                changed |= slider_int("Cooldown", &flick.cooldown_ms, 0, 5000, "%d ms");
-                if (silent) {
-                    changed |= slider_int("Settle before click", &flick.settle_ms, 0, 1000, "%d ms");
-                    changed |= slider_int("Left-button hold", &flick.press_ms, 1, 1000, "%d ms");
-                    changed |= slider_int("Delay before return", &flick.return_delay_ms, 0, 1000, "%d ms");
-                    changed |= ImGui::Checkbox("Verify desktop position before clicking", &flick.verified_target);
-                }
-                ImGui::EndDisabled();
-                if (calibration_status.operation_active && !calibration_status.running &&
-                    ImGui::Button("Cancel flick"))
-                    app.cancel_flick();
-                if (!stats.flick_status.empty())
-                    ImGui::TextWrapped("Last flick: %s", stats.flick_status.c_str());
-                if (!calibration_status.error.empty())
-                    hint(calibration_status.error.c_str());
-                if (stats.running && !calibration_status.flick_supported)
-                    hint("Waiting for a proxy with timed flick support.");
-                else if (stats.running && flick.step_px && !calibration_status.flick_steps_supported)
-                    hint("Waiting for a proxy with pixel step support.");
+            if (settings.flick.mode == receiver::AimMode::silent) {
+                hint("Silent Aim uses a separate activation button.");
+                if (ImGui::Button("Configure Silent Aim"))
+                    go_to(Page::silent_aim);
+            } else if (flick_mode) {
+                hint("Tap the activation button to aim at the selected target and stop there.");
+                discrete_aim_settings(false);
                 if (!settings.calibration.verified && ImGui::Button("Open calibration settings"))
                     go_to(Page::movement);
             } else {
-                section("Tracking activation", nullptr);
+                section("Aim assist", "Moves toward the selected target.");
                 int mode = settings.constant_tracking ? 1 : 0;
-                if (combo("Run assistance", &mode,
-                          "While an activation button is held\0Continuously while armed\0")) {
+                if (combo("Run mouse control", &mode,
+                          "While holding a button\0Continuously while enabled\0")) {
                     settings.constant_tracking = mode == 1;
                     changed = true;
                 }
-                hint("Changing activation mode disarms assistance. Arm it again using the control at the top.");
-                section("Activation buttons", "Use either button on the mouse selected in Connections.");
+                hint("Changing this mode disables mouse control. Use the button above to enable it again.");
+                section("Activation buttons", "Use either button on the mouse selected in Setup.");
                 ImGui::BeginDisabled(settings.constant_tracking);
                 int button = settings.activation_button - 1;
                 if (combo("Primary button", &button, mouse_buttons, settings.mouse_backend != 0 ? 5 : 8)) {
@@ -1430,7 +1469,7 @@ int run_gui(const std::string& options) {
             changed |= slider_int("Maximum frame age", &settings.max_age_ms, 1, 250, "%d ms");
             hint("Older images cannot produce movement or automatic clicks. Fresh video and mouse telemetry "
                  "are always required.");
-            section("Stop assistance", "Delete or Disarm at the top stops output.");
+            section("Stop mouse control", "Press Delete or use Disable mouse control above.");
             if (ImGui::Button("Change mouse output"))
                 go_to(Page::connections);
             if (columns)
@@ -1441,7 +1480,7 @@ int run_gui(const std::string& options) {
 
             const bool columns = setting_columns("Targeting groups");
             auto& t = settings.tracking;
-            section("Targeting mode", "Use a model, a color range, or colors inside the selected model box.");
+            section("What to detect");
             auto& c = settings.color;
             changed |= combo("Target source", &c.mode, "Model\0HSV color only\0Model + HSV color\0");
             if (c.mode) {
@@ -1449,7 +1488,7 @@ int run_gui(const std::string& options) {
                          ? "Targets the highest matching pixel in the search area. No model is needed."
                          : "Selects the model target normally, then aims at its highest matching color. "
                            "If none matches, uses the normal box aim point.");
-                section("HSV range", "Hue uses degrees. Saturation and value use percentages. Default: red.");
+                section("Color targeting", "Set the HSV color range to detect. The default range matches red.");
                 changed |= slider_float("Minimum hue", &c.min_h, 0, 360, "%.0f deg");
                 changed |= slider_float("Maximum hue", &c.max_h, 0, 360, "%.0f deg");
                 hint("Minimum hue above maximum hue wraps through red (for example 330 to 30).");
@@ -1558,7 +1597,7 @@ int run_gui(const std::string& options) {
                 hint("Preference can add a class outside the normal class filter. Confidence and search "
                      "radius still apply. Near mode needs a normal target of a different class.");
             }
-            changed |= ImGui::Checkbox("Keep the current target", &settings.persistence);
+            changed |= ImGui::Checkbox("Target lock", &settings.persistence);
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip(
                     "Reduce switching between nearby detections. Matching options appear when enabled.");
@@ -1571,7 +1610,7 @@ int run_gui(const std::string& options) {
                         slider_float("Required box overlap", &settings.persistence_iou, .01f, 1, "%.2f IoU");
             }
             ImGui::EndDisabled();
-            section("Search area", "Only target aim points inside this radius can be selected.");
+            section("Aim area (FOV)", "Sets how far from the crosshair Receiver looks for targets.");
             changed |= slider_float("Search radius", &settings.fov_radius, 0, 1024, "%.0f px");
             if (ImGui::CollapsingHeader("Change radius while holding a button")) {
                 changed |= ImGui::Checkbox("Use a second search radius", &t.dynamic_fov);
@@ -1674,12 +1713,42 @@ int run_gui(const std::string& options) {
             section("Sensitivity", "How strongly the mouse corrects the distance to the aim point.");
             changed |= slider_float("Horizontal sensitivity", &settings.gain_x, 0, 2, "%.2f");
             changed |= slider_float("Vertical sensitivity", &settings.gain_y, 0, 2, "%.2f");
+            section("Smoothing", "Reduce sudden changes between corrections.");
+            int smoothing = h.ema_enabled ? 2 : settings.smoothing_ms > 0 ? 1 : 0;
+            if (combo("Smoothing method", &smoothing,
+                      "None\0Time-based\0Exponential moving average (EMA)\0")) {
+                h.ema_enabled = smoothing == 2;
+                if (smoothing == 0)
+                    settings.smoothing_ms = 0;
+                if (smoothing == 1 && settings.smoothing_ms == 0)
+                    settings.smoothing_ms = 20;
+                changed = true;
+            }
+            if (smoothing == 1)
+                changed |= slider_float("Smoothing time", &settings.smoothing_ms, 1, 100, "%.0f ms");
+            if (smoothing == 2)
+                changed |= slider_float("EMA response", &h.ema_alpha, .01f, 1, "%.2f");
+            hint("Longer smoothing times or lower EMA response make movement smoother and slower to react.");
+            section("Correction limits", "Limit individual movements and ignore tiny remaining errors.");
+            changed |= slider_int("Maximum correction per update", &settings.max_step, 1, 127, "%d counts");
+            changed |= slider_float("Dead zone around aim point", &settings.deadzone, 0, 20, "%.1f px");
+            hint("Counts are mouse movement units. Pixels refer to the received image.");
+            if (ImGui::Button("Reset movement settings")) {
+                h = {};
+                d = {};
+                settings.gain_x = settings.gain_y = .2f;
+                settings.smoothing_ms = 0;
+                settings.deadzone = 1;
+                settings.max_step = 32;
+                changed = true;
+            }
+            hint("Resets sensitivity, smoothing, limits, path, and direction settings.");
             section(
                 "Calibration",
                 "Measure how mouse counts move pixels. Calibration makes small movements without clicking.");
             ImGui::TextUnformatted(calibration_status.message.c_str());
             if (stats.calibration_only)
-                hint("This is a calibration session. End the session and start a normal session to arm "
+                hint("This is a calibration session. Stop the session and start a regular session to enable "
                      "tracking.");
             if (settings.calibration.verified)
                 ImGui::Text("Landing error %.2f px; return error %.2f px; range +/- %d counts",
@@ -1771,85 +1840,6 @@ int run_gui(const std::string& options) {
                     ImGui::CloseCurrentPopup();
                 ImGui::EndPopup();
             }
-            section("Move, click, and return",
-                    "Perform one calibrated action on the Pi, then return. Re-arm for another action.");
-            ImGui::BeginDisabled(settings.mouse_backend != 0 ||
-                                 settings.flick.mode != receiver::AimMode::tracking || calibration_status.running ||
-                                 calibration_status.operation_active);
-            changed |= ImGui::Checkbox("Use move, click, and return", &settings.return_action.enabled);
-            changed |= slider_int("Action button", &settings.return_action.button, 1, 8);
-            changed |= slider_int("Settle before click", &settings.return_action.settle_ms, 0, 1000, "%d ms");
-            changed |=
-                slider_int("Action press duration", &settings.return_action.press_ms, 1, 1000, "%d ms");
-            changed |=
-                slider_int("Delay before return", &settings.return_action.return_delay_ms, 0, 1000, "%d ms");
-            changed |= ImGui::Checkbox("Verify desktop position before clicking",
-                                       &settings.return_action.verified_target);
-            static double test_pixel_x = 0, test_pixel_y = 0;
-            static bool test_desktop_coordinates = true;
-            ImGui::Checkbox("Test uses desktop coordinates", &test_desktop_coordinates);
-            ImGui::InputDouble("Test target X", &test_pixel_x, 1, 10, "%.0f");
-            ImGui::InputDouble("Test target Y", &test_pixel_y, 1, 10, "%.0f");
-            if (ImGui::Button("Use image center")) {
-                test_desktop_coordinates = false;
-                test_pixel_x = stats.width / 2.0;
-                test_pixel_y = stats.height / 2.0;
-            }
-            ImGui::BeginDisabled(!stats.running || !settings.calibration.verified ||
-                                 !calibration_status.supported);
-            if (ImGui::Button("Test movement only")) {
-                try {
-                    app.move_click_return(test_pixel_x, test_pixel_y, test_desktop_coordinates, false);
-                    error.clear();
-                } catch (const std::exception& e) {
-                    error = e.what();
-                }
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Test click and return")) {
-                try {
-                    app.move_click_return(test_pixel_x, test_pixel_y, test_desktop_coordinates, true);
-                    error.clear();
-                } catch (const std::exception& e) {
-                    error = e.what();
-                }
-            }
-            ImGui::EndDisabled();
-            ImGui::EndDisabled();
-            if (!calibration_status.operation.empty())
-                ImGui::TextWrapped("Last operation: %s", calibration_status.operation.c_str());
-            hint("USB completion does not guarantee that an application processed the click at the "
-                 "intermediate position.");
-            section("Smoothing", "Reduce sudden changes between corrections.");
-            int smoothing = h.ema_enabled ? 2 : settings.smoothing_ms > 0 ? 1 : 0;
-            if (combo("Smoothing method", &smoothing,
-                      "None\0Time-based\0Exponential moving average (EMA)\0")) {
-                h.ema_enabled = smoothing == 2;
-                if (smoothing == 0)
-                    settings.smoothing_ms = 0;
-                if (smoothing == 1 && settings.smoothing_ms == 0)
-                    settings.smoothing_ms = 20;
-                changed = true;
-            }
-            if (smoothing == 1)
-                changed |= slider_float("Smoothing time", &settings.smoothing_ms, 1, 100, "%.0f ms");
-            if (smoothing == 2)
-                changed |= slider_float("EMA response", &h.ema_alpha, .01f, 1, "%.2f");
-            hint("Longer smoothing times or lower EMA response make movement smoother and slower to react.");
-            section("Correction limits", "Limit individual movements and ignore tiny remaining errors.");
-            changed |= slider_int("Maximum correction per update", &settings.max_step, 1, 127, "%d counts");
-            changed |= slider_float("Dead zone around aim point", &settings.deadzone, 0, 20, "%.1f px");
-            hint("Counts are mouse movement units. Pixels refer to the received image.");
-            if (ImGui::Button("Reset movement settings")) {
-                h = {};
-                d = {};
-                settings.gain_x = settings.gain_y = .2f;
-                settings.smoothing_ms = 0;
-                settings.deadzone = 1;
-                settings.max_step = 32;
-                changed = true;
-            }
-            hint("Resets this page only. Targeting and activation are kept.");
             if (columns)
                 ImGui::TableNextColumn();
             section("Movement path", "Shape each correction as it approaches the target.");
@@ -1897,7 +1887,7 @@ int run_gui(const std::string& options) {
                 hint("0 removes jitter. Extra variation can reduce accuracy.");
             }
             ImGui::EndDisabled();
-            section("Directional assistance",
+            section("Direction-based aim assist",
                     "Change correction strength based on your physical mouse movement.");
             const bool additive = h.uses_abcurves_trajectory();
             ImGui::BeginDisabled(settings.mouse_backend == 2 || additive);
@@ -1944,12 +1934,14 @@ int run_gui(const std::string& options) {
         if (rendered_page == Page::auto_click) {
 
             const bool columns = setting_columns("Auto click groups");
-            section("Automatic clicking", "Uses the selected target and crosshair from Targeting.");
+            section("Automatic clicks", settings.color.mode == 1
+                                           ? "Clicks when the selected color appears around the crosshair."
+                                           : "Clicks when the crosshair stays on the selected target.");
             const bool tracking = settings.flick.mode == receiver::AimMode::tracking;
             if (!tracking)
                 hint("Automatic clicking is available in Tracking mode.");
             ImGui::BeginDisabled(settings.mouse_backend != 0 || !tracking);
-            changed |= ImGui::Checkbox("Enable automatic clicks", &settings.trigger.enabled);
+            changed |= ImGui::Checkbox("Enable triggerbot", &settings.trigger.enabled);
             ImGui::BeginDisabled(!settings.trigger.enabled);
             int repeat = settings.trigger.spray ? 1 : 0;
             if (combo("Click behavior", &repeat,
@@ -1965,7 +1957,7 @@ int run_gui(const std::string& options) {
                 changed = true;
             }
             if (settings.color.mode == 1) {
-                section("Color trigger", "Requires matching pixels left, right and above the crosshair.");
+                section("Color match", "Requires matching pixels left, right and above the crosshair.");
                 if (slider_int("Color scan distance", &settings.trigger.color_radius, 1, 1024, "%d px")) {
                     settings.trigger.color_tolerance =
                         std::min(settings.trigger.color_tolerance, settings.trigger.color_radius);
@@ -2007,6 +1999,98 @@ int run_gui(const std::string& options) {
                 ImGui::EndTable();
         }
 
+        if (rendered_page == Page::silent_aim) {
+            const bool columns = setting_columns("Silent Aim groups");
+            section("Silent Aim",
+                    "Tap the activation button to aim at the selected target, left-click once, and return.");
+            bool enabled = settings.flick.mode == receiver::AimMode::silent;
+            ImGui::BeginDisabled(settings.mouse_backend != 0 || calibration_status.running ||
+                                 calibration_status.operation_active);
+            if (ImGui::Checkbox("Enable Silent Aim", &enabled))
+                set_aim_mode(enabled ? receiver::AimMode::silent : receiver::AimMode::tracking);
+            ImGui::EndDisabled();
+            if (enabled)
+                discrete_aim_settings(true);
+
+            if (columns)
+                ImGui::TableNextColumn();
+            section("Setup and status",
+                    "Requires Raspberry Pi output, a proxy with timed flick support, and a verified calibration.");
+            if (passive_selected) {
+                hint("Switch to an advanced session in Setup to use mouse control.");
+                if (ImGui::Button("Open Setup"))
+                    go_to(Page::connections);
+            } else if (settings.mouse_backend != 0) {
+                if (ImGui::Button("Choose mouse output"))
+                    go_to(Page::connections);
+            } else {
+                if (stats.running)
+                    ImGui::TextWrapped("Calibration: %s", calibration_status.message.c_str());
+                if (ImGui::Button("Open calibration settings"))
+                    go_to(Page::movement);
+            }
+            if (ImGui::CollapsingHeader("Legacy aim and return")) {
+                ImGui::PushID("Legacy aim and return");
+                hint("The original single-shot action is available in Aim assist mode.");
+                ImGui::BeginDisabled(settings.mouse_backend != 0 ||
+                                     settings.flick.mode != receiver::AimMode::tracking ||
+                                     calibration_status.running || calibration_status.operation_active);
+                changed |= ImGui::Checkbox("Enable legacy aim and return", &settings.return_action.enabled);
+                int click_button = settings.return_action.button - 1;
+                if (combo("Mouse button to click", &click_button, mouse_buttons, 8)) {
+                    settings.return_action.button = click_button + 1;
+                    changed = true;
+                }
+                changed |= slider_int("Settle before click", &settings.return_action.settle_ms, 0, 1000, "%d ms");
+                changed |=
+                    slider_int("Action press duration", &settings.return_action.press_ms, 1, 1000, "%d ms");
+                changed |=
+                    slider_int("Delay before return", &settings.return_action.return_delay_ms, 0, 1000, "%d ms");
+                changed |= ImGui::Checkbox("Verify desktop position before clicking",
+                                           &settings.return_action.verified_target);
+                static double test_pixel_x = 0, test_pixel_y = 0;
+                static bool test_desktop_coordinates = true;
+                ImGui::Checkbox("Test uses desktop coordinates", &test_desktop_coordinates);
+                field_label("Test target X");
+                ImGui::InputDouble("##test-x", &test_pixel_x, 1, 10, "%.0f");
+                field_label("Test target Y");
+                ImGui::InputDouble("##test-y", &test_pixel_y, 1, 10, "%.0f");
+                if (ImGui::Button("Use image center")) {
+                    test_desktop_coordinates = false;
+                    test_pixel_x = stats.width / 2.0;
+                    test_pixel_y = stats.height / 2.0;
+                }
+                ImGui::BeginDisabled(!stats.running || !settings.calibration.verified ||
+                                     !calibration_status.supported);
+                if (ImGui::Button("Test movement only")) {
+                    try {
+                        app.move_click_return(test_pixel_x, test_pixel_y, test_desktop_coordinates, false);
+                        error.clear();
+                    } catch (const std::exception& e) {
+                        error = e.what();
+                    }
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Test click and return")) {
+                    try {
+                        app.move_click_return(test_pixel_x, test_pixel_y, test_desktop_coordinates, true);
+                        error.clear();
+                    } catch (const std::exception& e) {
+                        error = e.what();
+                    }
+                }
+                ImGui::EndDisabled();
+                ImGui::EndDisabled();
+                if (!calibration_status.operation.empty())
+                    ImGui::TextWrapped("Last operation: %s", calibration_status.operation.c_str());
+                hint("USB completion does not guarantee that an application processed the click at the "
+                     "intermediate position.");
+                ImGui::PopID();
+            }
+            if (columns)
+                ImGui::EndTable();
+        }
+
         if (rendered_page == Page::preview) {
 
             const bool columns = ImGui::BeginTable("Preview layout", 2, ImGuiTableFlags_SizingStretchProp);
@@ -2017,17 +2101,13 @@ int run_gui(const std::string& options) {
             }
             section("Preview window", "View the video and overlays in a separate, resizable window.");
             if (passive_selected) {
-                hint("Preview only displays raw video in Connections. The separate overlay window is off.");
-                if (ImGui::Button("View raw video in Connections"))
+                hint("Preview only displays raw video in Setup. The separate overlay window is off.");
+                if (ImGui::Button("View raw video in Setup"))
                     go_to(Page::connections);
             }
             ImGui::BeginDisabled(passive_selected);
-            changed |= ImGui::Checkbox("Enable preview window", &settings.preview);
-            hint("The preview stays open while you browse settings. Move it to another monitor or "
-                 "resize it as needed. Closing it turns this option off.");
-            if (settings.preview && separate_preview.handle() && ImGui::Button("Bring preview to front")) {
-                gui.show_preview(separate_preview);
-            }
+            changed |= ImGui::Checkbox("Show video window", &settings.preview);
+            hint("Show preview brings this window to the front. Closing it turns this option off.");
             if (!receiving)
                 hint(stats.running ? "Waiting for fresh video. The preview may show the last received frame."
                                    : "Start the session to receive video.");
@@ -2180,8 +2260,8 @@ int run_gui(const std::string& options) {
                     windows_desktop
                         ? "Shortcuts apply while Receiver is focused, except the global Delete stop key."
                         : "Shortcuts, including Delete to disarm, apply while Receiver is focused.");
-            ImGui::TextUnformatted("Delete  -  Disarm assistance");
-            ImGui::TextUnformatted("Q / E   -  Previous / next category");
+            ImGui::TextUnformatted("Delete  -  Disable mouse control");
+            ImGui::TextUnformatted("Q / E   -  Previous / next settings page");
             changed |= ImGui::Checkbox("Enable next-model shortcut", &settings.ui.model_switch);
             ImGui::Text("Next model: %s", gui.key_name(settings.ui.model_switch_key).c_str());
             if (ImGui::Button(capture_model_key ? "Press a key (Esc cancels)" : "Change model shortcut"))
@@ -2439,6 +2519,7 @@ int run_gui(const std::string& options) {
 
         ImGui::PopItemWidth();
         ImGui::EndChild();
+        ImGui::EndChild();
         ImGui::PushFont(detail_font);
         ImGui::Separator();
         if (passive_selected) {
@@ -2454,7 +2535,7 @@ int run_gui(const std::string& options) {
                                : simulate                    ? "SIMULATOR"
                                                              : "MOUSE DEVICE",
                                stats.pi_ready ? "Connected" : "Waiting"},
-                              {"OUTPUT", stats.active ? "Active" : stats.armed ? "Armed" : "Disarmed"}}) {
+                              {"MOUSE CONTROL", stats.active ? "Active" : stats.armed ? "Enabled" : "Disabled"}}) {
                 ImGui::TableNextColumn();
                 ImGui::TextDisabled("%s", item.first);
                 ImGui::SameLine();
