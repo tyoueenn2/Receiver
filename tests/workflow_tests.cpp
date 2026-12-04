@@ -423,14 +423,22 @@ void app_workflows() {
     selected = app.settings();
     selected.inference_fps = 20;
     app.configure(selected);
-    auto inferred = app.stats().inferred;
-    auto end = now_ns() + 200'000'000;
-    while (now_ns() < end) {
+    const auto before_limit = app.stats();
+    const auto limit_started = now_ns();
+    // A polling sleep can overshoot on Windows. Exercise both sustained input
+    // and a minimum frame count, then evaluate the cap over the actual interval.
+    until([&] {
+        if (app.stats().network.completed >= before_limit.network.completed + 40 &&
+            now_ns() - limit_started >= 200'000'000)
+            return true;
         send_picture(sender, to, sequence++);
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-    CHECK(app.stats().inferred - inferred <= 6);
-    CHECK(app.stats().network.completed > completed + 30);
+        return false;
+    });
+    const auto inferred = app.stats().inferred - before_limit.inferred;
+    const auto interval = 1'000'000'000 / selected.inference_fps;
+    // Allow the result at the start boundary and one already in flight.
+    const auto maximum = uint64_t((now_ns() - limit_started) / interval + 2);
+    CHECK(inferred > 0 && inferred <= maximum);
     until([&] { return bool(app.preview().frame); });
     app.arm(true);
     app.benchmark(PerformanceGoal::balanced);
