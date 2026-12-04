@@ -1,5 +1,6 @@
 """Exercise ABCurves selection, commands, freshness and worker errors over loopback."""
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -61,6 +62,25 @@ def load(*, prewarm):
     assert prewarm
     return Planner()
 '''
+
+@contextmanager
+def worker_directory():
+    directory = tempfile.TemporaryDirectory(prefix='receiver-abcurves-')
+    try:
+        yield Path(directory.name)
+    finally:
+        def cleanup():
+            try:
+                directory.cleanup()
+            except PermissionError as error:
+                if getattr(error, 'winerror', None) != 32:  # ERROR_SHARING_VIOLATION
+                    raise
+                return False
+            return True
+
+        # On Windows the worker can hold its log until it handles Receiver's disconnect.
+        wait_for(cleanup, 'ABCurves worker files stayed open during cleanup', timeout=5)
+
 
 def check_additive(pi, sender, root, log, real_python):
     def moves():
@@ -142,8 +162,7 @@ def main():
     scenarios.add_argument('--idle', action='store_true', help='Exercise additive playback from a still mouse')
     args = parser.parse_args()
     source_tools = Path(__file__).resolve().parents[1] / 'tools'
-    with tempfile.TemporaryDirectory(prefix='receiver-abcurves-') as directory:
-        root = Path(directory)
+    with worker_directory() as root:
         (root / 'tools').mkdir()
         for file in ('abcurves_worker.py', 'worker_protocol.py'):
             shutil.copyfile(source_tools / file, root / 'tools' / file)
@@ -269,11 +288,14 @@ def main():
                 assert len(advice()) == count, 'Receiver moved after the selected planner failed'
             assert all(not c['dx'] and not c['dy'] for c in pi.commands), 'ABCurves sent extra movement'
         finally:
-            stop_logged_process(process)
-            output = collect_logged_output(process, log, timeout=5)
-            sender.stop()
-            pi.stop()
-            print(output)
+            try:
+                # Release a forecast left paused by a failed assertion before disconnecting.
+                (root / 'stall').unlink(missing_ok=True)
+                stop_logged_process(process)
+                print(collect_logged_output(process, log, timeout=5))
+            finally:
+                sender.stop()
+                pi.stop()
 
 
 if __name__ == '__main__':
