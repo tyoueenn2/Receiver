@@ -16,6 +16,9 @@ from integration_test import free_port
 
 
 user32 = ctypes.WinDLL('user32', use_last_error=True)
+DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = wintypes.HANDLE(-4)
+user32.SetThreadDpiAwarenessContext.argtypes = [wintypes.HANDLE]
+user32.SetThreadDpiAwarenessContext.restype = wintypes.HANDLE
 EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 user32.EnumWindows.argtypes = [EnumProc, wintypes.LPARAM]
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
@@ -114,5 +117,8 @@ def run_case(executable, case):
 
 
 if __name__ == '__main__':
+    # Use the same physical client pixels as Receiver's DirectX swap chain.
+    if not user32.SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2):
+        raise ctypes.WinError(ctypes.get_last_error())
     for case in ('standalone', 'close', 'reopen'):
         run_case(sys.argv[1], case)
