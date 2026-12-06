@@ -38,6 +38,7 @@ struct HumanizationSettings {
     }
 };
 struct TrackingSettings {
+    static constexpr int target_reacquire_ms = 80;
     bool prediction = false, dynamic_fov = false;
     int prediction_method = 0, fov_button = 1;
     float lead_ms = 100, lead_multiplier = 1, velocity_smoothing_ms = 40, max_lead = 100;
@@ -180,10 +181,20 @@ struct Correction {
     float aim_x = 0, aim_y = 0;
     double strength = 0;
     std::optional<CurveTarget> curve_target = {};
+    bool reacquiring = false;
 };
 class Controller {
-    std::optional<Detection> previous_;
-    std::optional<Detection> previous_base_;
+    struct Track {
+        std::optional<Detection> box;
+        float vx = 0, vy = 0;
+        int64_t captured_at = 0, seen_at = 0;
+        bool missed = false;
+
+        bool recent(int64_t now) const;
+        Detection project(int64_t stamp) const;
+        void observe(const Detection& detection, int64_t stamp, int64_t now, bool continued);
+    };
+    Track target_, base_;
     double residual_x_ = 0, residual_y_ = 0, smooth_x_ = 0, smooth_y_ = 0;
     std::array<double, 2> jerk_velocity_{}, jerk_acceleration_{};
     int64_t last_ = 0;
@@ -191,6 +202,7 @@ class Controller {
     double jitter_x_ = 0, jitter_y_ = 0, noise_from_ = 0, noise_to_ = 0;
     std::mt19937 random_;
     TargetPredictor predictor_;
+    void reset_motion();
     std::pair<int, int> minimum_jerk_correction(std::array<double, 2> goal, double elapsed, double horizon,
                                                const std::array<int, 2>& lower, const std::array<int, 2>& upper);
 

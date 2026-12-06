@@ -9,8 +9,73 @@
             throw std::runtime_error(#x);                                                                    \
     } while (0)
 using namespace receiver;
+
+void check_target_continuity() {
+    Settings settings;
+    settings.persistence = true;
+    settings.highest_confidence = true;
+    Telemetry limits;
+    limits.xmin = limits.ymin = -127;
+    limits.xmax = limits.ymax = 127;
+    Controller controller(42);
+
+    const auto box = [](float x, float score = .8f) {
+        return Detection{x, 150, 20, 20, score, 0};
+    };
+    const auto frame = [&](const std::vector<Detection>& boxes, int capture_ms, int ready_ms) {
+        return controller.update(boxes, 320, 320, settings, limits, 1'000'000'000 + ready_ms * 1'000'000ll,
+                                 {}, 6'000'000'000 + capture_ms * 1'000'000ll);
+    };
+    const auto picked = [](const Correction& correction, float x) {
+        return correction.target && correction.target->x == x && !correction.reacquiring;
+    };
+
+    CHECK(picked(frame({box(120)}, 0, 2), 120));
+    CHECK(picked(frame({box(130), box(149, .99f)}, 10, 16), 130));
+    // At the crossing, the competing box is closer to the previous observation.
+    CHECK(picked(frame({box(132, .99f), box(140)}, 20, 39), 140));
+    CHECK(picked(frame({box(150), box(122, .99f)}, 30, 44), 150));
+
+    const auto missed = frame({box(112, .99f)}, 40, 50);
+    CHECK(missed.reacquiring && !missed.target && !missed.curve_target && missed.dx == 0 && missed.dy == 0);
+    const auto empty = frame({}, 50, 60);
+    CHECK(empty.reacquiring && !empty.target && empty.dx == 0 && empty.dy == 0);
+    CHECK(picked(frame({box(98, .99f), box(180)}, 60, 70), 180));
+
+    CHECK(frame({box(90, .99f)}, 70, 80).reacquiring);
+    // The grace window ends at 80 ms since the last fresh match.
+    CHECK(picked(frame({box(90, .99f)}, 140, 150), 90));
+
+    controller.reset();
+    CHECK(picked(frame({box(106)}, 0, 0), 106));
+    CHECK(picked(frame({box(160, .99f), box(108)}, 120, 121), 108));
+    CHECK(frame({}, 130, 131).reacquiring);
+    controller.reset(); // Activation and stale-frame gates clear the old lock immediately.
+    CHECK(picked(frame({box(160, .99f)}, 140, 141), 160));
+
+    controller.reset();
+    settings.persistence = false;
+    CHECK(picked(frame({box(120)}, 0, 0), 120));
+    CHECK(picked(frame({box(130), box(149, .99f)}, 10, 10), 149));
+    CHECK(!frame({}, 20, 20).reacquiring);
+
+    controller.reset();
+    settings.persistence = true;
+    settings.tracking.dynamic_fov = true;
+    settings.tracking.held_radius = 20;
+    CHECK(picked(frame({box(110)}, 0, 0), 110));
+    limits.physical = 1;
+    CHECK(picked(frame({box(151, .99f)}, 10, 10), 151)); // A tighter search area can exclude the previous target.
+
+    limits.physical = 0;
+    const auto tap = controller.update({box(151), box(140, .99f)}, 320, 320, settings, limits, 1'020'000'000,
+                                       {}, 0, nullptr, true);
+    CHECK(picked(tap, 140) && tap.dx == 0 && tap.dy == 0);
+}
+
 int main() {
     try {
+        check_target_continuity();
         LocalMouseState local;
         local.pointer(100, 100, false, 1);
         local.pointer(104, 98, false, 2);
@@ -90,8 +155,8 @@ int main() {
             bad = true;
         }
         CHECK(bad);
-        std::cout
-            << "Prediction, EMA, dynamic FOV, sticky distance, local input filtering and profiles passed\n";
+        std::cout << "Target continuity, prediction, EMA, dynamic FOV, sticky distance, local input filtering and "
+                     "profiles passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

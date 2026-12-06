@@ -136,7 +136,9 @@ void persistent_anchor() {
     CHECK(select({player, closer_player, head, closer_head}, s)->x == head.x);
     CHECK(select({closer_player, closer_head}, s)->x == closer_head.x); // Missing anchor can be replaced.
     CHECK(!select({}, s));
-    CHECK(select({player, head}, s)->x == head.x); // Reset does not retain the old anchor.
+    CHECK(!select({player, head}, s)); // Another anchor cannot take over during reacquisition.
+    select.at += TrackingSettings::target_reacquire_ms * 1'000'000ll;
+    CHECK(select({player, head}, s)->x == head.x); // The replacement is eligible after the wait.
 }
 
 void decode_matches_masked_scores() {

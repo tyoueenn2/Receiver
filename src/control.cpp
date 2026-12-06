@@ -269,9 +269,34 @@ std::pair<int, int> Controller::minimum_jerk_correction(std::array<double, 2> go
     return {sent[0], sent[1]};
 }
 
-void Controller::reset() {
-    previous_.reset();
-    previous_base_.reset();
+bool Controller::Track::recent(int64_t now) const {
+    return box && now >= seen_at && now - seen_at < TrackingSettings::target_reacquire_ms * 1'000'000ll;
+}
+
+Detection Controller::Track::project(int64_t stamp) const {
+    auto expected = *box;
+    const auto ahead = std::clamp<double>(double(stamp) - double(captured_at), 0,
+                                          TrackingSettings::target_reacquire_ms * 1e6) / 1e9;
+    expected.x += float(vx * ahead);
+    expected.y += float(vy * ahead);
+    return expected;
+}
+
+void Controller::Track::observe(const Detection& detection, int64_t stamp, int64_t now, bool continued) {
+    const double dt = (double(stamp) - double(captured_at)) / 1e9;
+    if (continued && box && dt > 0 && dt <= .1) {
+        vx = float(std::clamp((detection.x + detection.w * .5 - box->x - box->w * .5) / dt, -5000., 5000.));
+        vy = float(std::clamp((detection.y + detection.h * .5 - box->y - box->h * .5) / dt, -5000., 5000.));
+    } else {
+        vx = vy = 0;
+    }
+    box = detection;
+    captured_at = stamp;
+    seen_at = now;
+    missed = false;
+}
+
+void Controller::reset_motion() {
     residual_x_ = residual_y_ = smooth_x_ = smooth_y_ = 0;
     jerk_velocity_ = jerk_acceleration_ = {};
     last_ = 0;
@@ -279,6 +304,13 @@ void Controller::reset() {
     acquired_ = jitter_at_ = noise_at_ = 0;
     jitter_x_ = jitter_y_ = noise_from_ = noise_to_ = 0;
 }
+
+void Controller::reset() {
+    target_ = {};
+    base_ = {};
+    reset_motion();
+}
+
 Correction Controller::update(const std::vector<Detection>& ds, int width, int height, const Settings& s,
                               const Telemetry& limits, int64_t now, MotionEstimate motion, int64_t capture_ns,
                               const ColorMask* colors, bool target_only) {
@@ -290,13 +322,16 @@ Correction Controller::update(const std::vector<Detection>& ds, int width, int h
     const float radius = s.tracking.dynamic_fov && (limits.physical & (1u << (s.tracking.fov_button - 1)))
                              ? s.tracking.held_radius
                              : s.fov_radius;
+    const bool keep_target = s.persistence && !target_only && s.color.mode != 1;
+    const auto stamp = capture_ns ? capture_ns : now;
+    const auto center_distance = [](const Detection& a, const Detection& b) {
+        return std::hypot(a.x + a.w * .5f - b.x - b.w * .5f, a.y + a.h * .5f - b.y - b.h * .5f);
+    };
     auto matches = [&](const Detection& a, const Detection& b) {
         if (a.cls != b.cls)
             return false;
         return iou(a, b) >= s.persistence_iou ||
-               (s.tracking.sticky_distance > 0 &&
-                std::hypot(a.x + a.w * .5f - b.x - b.w * .5f, a.y + a.h * .5f - b.y - b.h * .5f) <=
-                    s.tracking.sticky_distance);
+               (s.tracking.sticky_distance > 0 && center_distance(a, b) <= s.tracking.sticky_distance);
     };
     auto eligible = [&](const Detection& d) {
         auto [x, y] = point(d);
@@ -313,22 +348,32 @@ Correction Controller::update(const std::vector<Detection>& ds, int width, int h
         auto [x, y] = point(d);
         return s.highest_confidence ? d.score : -((x - rx) * (x - rx) + (y - ry) * (y - ry));
     };
-    auto select = [&](auto accepts, const std::optional<Detection>& previous, auto value) {
+    struct Choice {
+        const Detection* detection = nullptr;
+        bool continued = false;
+    };
+    auto can_reacquire = [&](const Track& track, auto accepts) {
+        return keep_target && track.recent(now) && accepts(*track.box);
+    };
+    auto select = [&](auto accepts, const Track* track, auto value) -> Choice {
         const Detection* chosen = nullptr;
-        float rank = -1e30f;
-        if (s.persistence && previous)
+        // A slow but uninterrupted stream can still match its last observation.
+        if (keep_target && track && track->box && now >= track->seen_at &&
+            (!track->missed || track->recent(now)) && accepts(*track->box)) {
+            const auto expected = track->project(stamp);
+            float distance = std::numeric_limits<float>::infinity();
             for (const auto& d : ds)
-                if (accepts(d) && matches(d, *previous)) {
-                    float score = -std::hypot(d.x + d.w * .5f - previous->x - previous->w * .5f,
-                                              d.y + d.h * .5f - previous->y - previous->h * .5f);
-                    if (score >= rank) {
+                if (accepts(d) && matches(d, expected)) {
+                    const auto offset = center_distance(d, expected);
+                    if (offset < distance) {
                         chosen = &d;
-                        rank = score;
+                        distance = offset;
                     }
                 }
-        if (chosen)
-            return chosen;
-        rank = -1e30f;
+            if (chosen)
+                return {chosen, true};
+        }
+        float rank = -1e30f;
         for (const auto& d : ds)
             if (accepts(d)) {
                 const float score = value(d);
@@ -337,13 +382,21 @@ Correction Controller::update(const std::vector<Detection>& ds, int width, int h
                     chosen = &d;
                 }
             }
-        return chosen;
+        return {chosen};
+    };
+    const auto wait_for_target = [this] {
+        // A missing detection may preserve identity, but only fresh matches can produce motion.
+        target_.missed = true;
+        base_.missed = true;
+        reset_motion();
+        Correction waiting;
+        waiting.reacquiring = true;
+        return waiting;
     };
     const auto& preference = s.class_preference;
     const bool prefer = preference.class_id >= 0;
     const bool nearby = s.color.mode != 1 && prefer && preference.mode == 1;
-    const Detection* best = nullptr;
-    const Detection* base = nullptr;
+    Choice target, base;
     Detection color_target;
     std::optional<ColorAim> color_aim;
     const bool have_colors = colors && colors->width == width && colors->height == height;
@@ -352,36 +405,48 @@ Correction Controller::update(const std::vector<Detection>& ds, int width, int h
             color_aim = colors->highest({0, 0, float(width), float(height), 1, 0}, rx, ry, radius, s.color);
         if (color_aim) {
             color_target = {color_aim->x - .5f, color_aim->y - .5f, 1, 1, 1, 0};
-            best = &color_target;
+            target = {&color_target};
         }
     } else if (nearby) {
-        base = select([&](const Detection& d) { return d.cls != preference.class_id && normal(d); },
-                      previous_base_, priority);
-        if (base) {
+        const auto accepts_base = [&](const Detection& d) { return d.cls != preference.class_id && normal(d); };
+        base = select(accepts_base, &base_, priority);
+        if (!base.continued && can_reacquire(base_, accepts_base))
+            return wait_for_target();
+        if (const auto* anchor = base.detection) {
             auto associated = [&](const Detection& d) {
                 if (d.cls != preference.class_id || !eligible(d))
                     return false;
                 const float x = d.x + d.w * .5f, y = d.y + d.h * .5f;
-                const float dx = x - std::clamp(x, base->x, base->x + base->w);
-                const float dy = y - std::clamp(y, base->y, base->y + base->h);
+                const float dx = x - std::clamp(x, anchor->x, anchor->x + anchor->w);
+                const float dy = y - std::clamp(y, anchor->y, anchor->y + anchor->h);
                 return dx * dx + dy * dy <= preference.max_distance * preference.max_distance;
             };
             // Rank nearby parts relative to this target, not the crosshair or another player.
             auto distance = [&](const Detection& d) {
-                auto [x, y] = point(*base);
+                auto [x, y] = point(*anchor);
                 return -std::hypot(d.x + d.w * .5f - x, d.y + d.h * .5f - y);
             };
-            best = select(associated, previous_, distance);
-            if (!best)
-                best = base;
+            target = select(associated, base.continued ? &target_ : nullptr, distance);
+            if (!target.detection)
+                target = base;
         }
     } else {
-        if (prefer)
-            best = select([&](const Detection& d) { return d.cls == preference.class_id && eligible(d); },
-                          previous_, priority);
-        if (!best)
-            best = select(normal, previous_, priority);
+        const auto preferred = [&](const Detection& d) { return d.cls == preference.class_id && eligible(d); };
+        if (prefer) {
+            target = select(preferred, &target_, priority);
+            if (target.detection && !target.continued && can_reacquire(target_, preferred))
+                return wait_for_target();
+        }
+        if (!target.detection) {
+            target = select(normal, &target_, priority);
+            // An available preferred class still wins, and the normal choice is the immediate fallback.
+            const bool switching_to_fallback = prefer && target.detection && target_.box && preferred(*target_.box);
+            if (!target.continued && !switching_to_fallback &&
+                (can_reacquire(target_, normal) || (prefer && !target.detection && can_reacquire(target_, preferred))))
+                return wait_for_target();
+        }
     }
+    const auto* best = target.detection;
     if (!best) {
         reset();
         return {};
@@ -396,16 +461,21 @@ Correction Controller::update(const std::vector<Detection>& ds, int width, int h
     if (target_only)
         return {0, 0, *best, x, y};
     const double elapsed = last_ ? double(now - last_) / 1e9 : 0;
-    bool same = previous_ && matches(*previous_, *best) &&
-                (!nearby || (previous_base_ && base && matches(*previous_base_, *base)));
-    if (!same) {
-        reset();
-    }
-    previous_base_ = base ? std::optional<Detection>(*base) : std::nullopt;
+    const bool same_base = !nearby || (keep_target ? base.continued
+                                      : base_.box && base.detection && matches(*base_.box, *base.detection));
+    const bool same = same_base && target_.box &&
+                      (keep_target ? target.continued && target_.box->cls == best->cls : matches(*target_.box, *best));
+    if (!same)
+        reset_motion();
+    if (base.detection)
+        base_.observe(*base.detection, stamp, now, keep_target && base.continued);
+    else
+        base_ = {};
+    target_.observe(*best, stamp, now, keep_target && same);
     if (!acquired_)
         acquired_ = now;
     if (s.tracking.prediction) {
-        auto predicted = predictor_.update(x, y, capture_ns ? capture_ns : now, s.tracking);
+        auto predicted = predictor_.update(x, y, stamp, s.tracking);
         x = std::clamp(predicted.first, 0.f, float(width));
         y = std::clamp(predicted.second, 0.f, float(height));
         double distance = std::hypot(x - rx, y - ry);
@@ -478,7 +548,6 @@ Correction Controller::update(const std::vector<Detection>& ds, int width, int h
     if (strength == 0) {
         residual_x_ = residual_y_ = smooth_x_ = smooth_y_ = 0;
     }
-    previous_ = *best;
     last_ = now;
     if (h.uses_abcurves()) {
         Correction correction{0, 0, *best, x, y, strength};
