@@ -715,9 +715,7 @@ void App::inference_loop() {
                     ++epoch_;
                     result_.reset();
                     latest_.reset();
-                    stats_.model_message = config.color.mode == 1
-                                               ? "HSV color targeting ready. Mouse control is off."
-                                               : "Model ready. Mouse control is off.";
+                    stats_.model_message = config.color.mode == 1 ? "HSV color targeting ready." : "Model ready.";
                 }
                 // Destroy the old session only after the replacement was fully validated.
             } catch (const std::exception& e) {
@@ -728,7 +726,7 @@ void App::inference_loop() {
                 stats_.model_loading = false;
                 ++stats_.model_revision;
                 stats_.model_error = e.what();
-                stats_.model_message = "Previous model and settings retained. Mouse control is off.";
+                stats_.model_message = "Previous model retained.";
                 ++epoch_;
                 result_.reset();
             }
@@ -745,13 +743,11 @@ void App::inference_loop() {
                                               [this] { return stop_.load() || benchmark_cancel_.load(); });
                 std::lock_guard lock(mutex_);
                 stats_.benchmark = std::move(report);
-                stats_.model_message =
-                    "Benchmark complete. Apply a recommendation or keep your current settings.";
+                stats_.model_message = "Benchmark complete.";
             } catch (const std::exception& e) {
                 std::lock_guard lock(mutex_);
                 stats_.model_error = e.what();
-                stats_.model_message =
-                    "Measurement stopped. Current model and settings retained. Mouse control is off.";
+                stats_.model_message = "Benchmark stopped.";
             }
             {
                 std::lock_guard lock(mutex_);
