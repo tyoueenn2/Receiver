@@ -15,8 +15,72 @@ using namespace receiver;
 bool close(double a, double b) {
     return std::abs(a - b) < 1e-5;
 }
+
+void check_minimum_jerk() {
+    Settings settings;
+    settings.humanization.enabled = true;
+    settings.humanization.path = HumanizationSettings::minimum_jerk_path;
+    settings.gain_x = settings.gain_y = 1;
+    settings.tracking.sticky_distance = 140;
+    Telemetry limits;
+    limits.xmin = limits.ymin = -127;
+    limits.xmax = limits.ymax = 127;
+    const auto target = [](int x, int y = 0, int cls = 0) {
+        return std::vector<Detection>{{float(150 + x), float(150 + y), 20, 20, .9f, cls}};
+    };
+    constexpr int64_t start = 1'000'000'000;
+    for (const int hz : {30, 60, 120}) {
+        Controller controller;
+        CHECK(controller.update(target(60), 320, 320, settings, limits, start).dx == 0);
+        int position = 0;
+        for (int i = 1; i <= hz / 5; ++i) {
+            auto step = controller.update(target(60 - position), 320, 320, settings, limits,
+                                          start + i * (1'000'000'000ll / hz));
+            CHECK(step.dx >= 0 && step.dx <= settings.max_step && step.dy == 0);
+            position += step.dx;
+            CHECK(position <= 60);
+        }
+        CHECK(position >= 59);
+    }
+
+    Controller controller;
+    const auto update = [&](int x, int y, int64_t ms, int cls = 0) {
+        return controller.update(target(x, y, cls), 320, 320, settings, limits, start + ms * 1'000'000);
+    };
+    update(60, 0, 0);
+    CHECK(update(60, 0, 20).dx > 0);
+    CHECK(update(50, 0, 40).dx > 0);
+    auto reverse = update(-35, 0, 60);
+    CHECK(reverse.dx == 0 && reverse.dy == 0);
+    CHECK(update(-35, 0, 80).dx < 0);
+    auto switched = update(35, 0, 100, 1);
+    CHECK(switched.dx == 0 && switched.dy == 0);
+    CHECK(update(0, 0, 120, 1).dx == 0);
+    CHECK(!controller.update({}, 320, 320, settings, limits, start + 140'000'000).target);
+    CHECK(update(60, 0, 160).dx == 0);
+
+    settings.max_step = 5;
+    limits.xmax = 2;
+    limits.ymin = -3;
+    for (int i = 1; i <= 10; ++i) {
+        const auto step = update(65, -60, 160 + 20 * i);
+        CHECK(step.dx >= 0 && step.dx <= 2 && step.dy <= 0 && step.dy >= -3);
+    }
+    const auto gap = update(-65, 60, 900);
+    CHECK(gap.dx <= 0 && gap.dy >= 0);
+
+    // The quantizer still accumulates a correction whose gain-scaled goal is below one count.
+    settings.gain_x = settings.gain_y = .2f;
+    controller.reset();
+    int moved = 0;
+    for (int i = 0; i <= 20; ++i)
+        moved += update(2, 0, 20 * i).dx;
+    CHECK(moved > 0);
+}
+
 int main() {
     try {
+        check_minimum_jerk();
         mouse_history::Trace hand{};
         CHECK(!abcurves_aligned(hand, 100, 0, 5));
         std::fill(hand.end() - 4, hand.end(), std::array<int, 2>{100, 0});
@@ -225,6 +289,14 @@ int main() {
         }
         loaded = load_settings(file.string());
         CHECK(loaded.humanization.abcurves_range_px == 10 && loaded.humanization.abcurves_inner_px == 9);
+        CHECK(loaded.humanization.minimum_jerk_ms == 140);
+        auto minimum_jerk = loaded;
+        minimum_jerk.humanization.enabled = true;
+        minimum_jerk.humanization.path = HumanizationSettings::minimum_jerk_path;
+        minimum_jerk.humanization.minimum_jerk_ms = 180;
+        save_settings(minimum_jerk, file.string());
+        loaded = load_settings(file.string());
+        CHECK(loaded.humanization.uses_minimum_jerk() && loaded.humanization.minimum_jerk_ms == 180);
         std::filesystem::remove(file);
         s.direction.slow_speed = 0;
         bool invalid = false;

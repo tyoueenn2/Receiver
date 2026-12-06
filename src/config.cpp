@@ -42,7 +42,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CollectionSettings, enabled, aut
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(HumanizationSettings, enabled, path, curve, duration_ms,
                                                 exponent, adaptive_distance, jitter, jitter_interval_ms,
                                                 noise, noise_period_ms, ema_enabled, ema_alpha,
-                                                abcurves_range_px, abcurves_inner_px, abcurves_angle_deg)
+                                                abcurves_range_px, abcurves_inner_px, abcurves_angle_deg,
+                                                minimum_jerk_ms)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(TrackingSettings, prediction, dynamic_fov, prediction_method,
                                                 fov_button, lead_ms, lead_multiplier, velocity_smoothing_ms,
                                                 max_lead, sticky_distance, held_radius)
@@ -156,8 +157,10 @@ void validate(const Settings& s) {
             throw std::runtime_error(
                 "MAKCU does not report physical motion totals; turn direction assistance off");
     }
-    if (h.path < 0 || h.path > HumanizationSettings::abcurves_trajectory_path || !range(h.curve, 0, 1) ||
+    if (h.path < 0 || h.path > HumanizationSettings::minimum_jerk_path || !range(h.curve, 0, 1) ||
         !range(h.duration_ms, 10, 1000) ||
+        !range(h.minimum_jerk_ms, HumanizationSettings::minimum_jerk_min_ms,
+               HumanizationSettings::minimum_jerk_max_ms) ||
         !range(h.exponent, 1, 5) || !range(h.adaptive_distance, 1, 1024) || !range(h.jitter, 0, 20) ||
         !range(h.jitter_interval_ms, 8, 250) || !range(h.noise, 0, 20) || !range(h.noise_period_ms, 10, 1000) ||
         !range(h.abcurves_range_px, 1, 512) ||

@@ -17,6 +17,8 @@ struct ColorSettings {
 struct HumanizationSettings {
     static constexpr int abcurves_path = 5;
     static constexpr int abcurves_trajectory_path = 6;
+    static constexpr int minimum_jerk_path = 7;
+    static constexpr float minimum_jerk_min_ms = 60, minimum_jerk_max_ms = 300;
     bool enabled = false;
     int path = 0;
     float curve = .2f, duration_ms = 150, exponent = 2, adaptive_distance = 100;
@@ -24,11 +26,15 @@ struct HumanizationSettings {
     bool ema_enabled = false;
     float ema_alpha = .5f;
     float abcurves_range_px = 50, abcurves_inner_px = 15, abcurves_angle_deg = 30;
+    float minimum_jerk_ms = 140;
     bool uses_abcurves() const {
         return enabled && (path == abcurves_path || path == abcurves_trajectory_path);
     }
     bool uses_abcurves_trajectory() const {
         return enabled && path == abcurves_trajectory_path;
+    }
+    bool uses_minimum_jerk() const {
+        return enabled && path == minimum_jerk_path;
     }
 };
 struct TrackingSettings {
@@ -179,11 +185,14 @@ class Controller {
     std::optional<Detection> previous_;
     std::optional<Detection> previous_base_;
     double residual_x_ = 0, residual_y_ = 0, smooth_x_ = 0, smooth_y_ = 0;
+    std::array<double, 2> jerk_velocity_{}, jerk_acceleration_{};
     int64_t last_ = 0;
     int64_t acquired_ = 0, jitter_at_ = 0, noise_at_ = 0;
     double jitter_x_ = 0, jitter_y_ = 0, noise_from_ = 0, noise_to_ = 0;
     std::mt19937 random_;
     TargetPredictor predictor_;
+    std::pair<int, int> minimum_jerk_correction(std::array<double, 2> goal, double elapsed, double horizon,
+                                               const std::array<int, 2>& lower, const std::array<int, 2>& upper);
 
   public:
     explicit Controller(uint32_t seed = std::random_device{}()) : random_(seed) {}
