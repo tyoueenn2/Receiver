@@ -10,6 +10,12 @@ An advanced session starts with mouse control disabled. Use **Enable mouse
 control** to allow output. Select **Disable mouse control** or press **Delete**
 while Receiver has focus to stop it.
 
+The status row beside these controls shows whether video is arriving, which
+mouse output is selected, and whether assistance is off, waiting, or active.
+
+- **Targets → Target tracking → Keep current target** follows the same object
+  between frames. Assistance pauses for up to 80 ms while looking for a fresh
+  match after a missed detection.
 - **When it runs** selects Aim assist or Flick Aim and sets activation buttons.
 - **Movement** contains sensitivity, smoothing, and calibration.
 - **Triggerbot** sets automatic clicks when a target lines up with the crosshair.
@@ -25,6 +31,10 @@ video window. Adjust detection boxes, confidence labels, and other overlays in
 Use **App settings** to adjust the accent color, keep Receiver on top, or
 change the model-switch shortcut. Switching models disarms assistance. See
 [model workflows](MODEL_WORKFLOWS.md) for how model selection and reload work.
+
+**Model** shows the active runtime, input size, and compatible model file types.
+**Diagnostics** shows detection rate, p95 capture-to-detection time, and counts
+of stale or incomplete frames above the detailed checks.
 
 ## Profiles
 

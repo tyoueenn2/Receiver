@@ -1015,6 +1015,7 @@ void App::pi_loop() {
         inner_tangent.reset();
     };
     auto reset_controller = [&] {
+        stats_.reacquiring_target = false;
         controller.reset();
         reset_curve();
     };
@@ -1914,12 +1915,13 @@ void App::pi_loop() {
             controller.update(r.detections, r.frame->header.width, r.frame->header.height, settings_,
                               gate.state, now, physical_motion, r.frame->header.capture_ns, r.colors.get());
         stats_.assist_strength = correction.strength;
+        stats_.reacquiring_target = correction.reacquiring;
         if (preview_.frame && preview_.frame->header.sequence == r.frame->header.sequence)
             preview_.correction = correction;
         if (!correction.target) {
             reset_curve();
             cancel_auto_trigger();
-            stats_.status = "Active - no target";
+            stats_.status = correction.reacquiring ? "Active - looking for the current target" : "Active - no target";
             continue;
         }
         if (settings_.return_action.enabled) {

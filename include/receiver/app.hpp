@@ -28,7 +28,7 @@ struct AppStatus {
     uint64_t inferred = 0, sent = 0, synthetic_snapshots = 0, release_snapshots = 0, hold_heartbeats = 0,
              replaced = 0, stale = 0, telemetry_rejected = 0;
     bool running = false, armed = false, active = false, synchronized = false, pi_ready = false,
-         calibration_only = false;
+         calibration_only = false, reacquiring_target = false;
     int width = 0, height = 0;
     int64_t video_complete_ns = 0;
     uint8_t physical = 0;

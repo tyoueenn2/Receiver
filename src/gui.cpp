@@ -75,7 +75,8 @@ constexpr PageInfo settings_pages[] = {
     {Page::targeting, "targeting", "Targets", "Controls",
      "Choose what to follow, where to aim, and how to track moving targets.",
      "targeting hsv color hybrid detection confidence class preference preferred head player proximity distance type "
-     "fov search radius target lock sticky persistence prediction kalman lead offset crosshair"},
+     "fov search radius target lock keep current target match distance reacquire sticky persistence prediction "
+     "kalman lead offset crosshair"},
     {Page::activation, "activation", "When it runs", "Controls",
      "Choose when mouse control runs and when it should pause.",
      "activation aim mode aim assist tracking flick aim keybind primary secondary button constant tracking continuous cursor frame age "
@@ -670,8 +671,8 @@ int run_gui(const std::string& options) {
         const bool receiving = stats.running && stats.video_complete_ns &&
                                current_ns - stats.video_complete_ns < 500'000'000;
         const char* advanced_video = !stats.running ? "Off"
-                                     : receiving ? "Live"
-                                     : stats.video_complete_ns ? "Stale" : "Waiting";
+                                     : receiving ? "Receiving"
+                                     : stats.video_complete_ns ? "Stale" : "Waiting for video";
         ImGui::PushFont(title_font);
         ImGui::TextUnformatted("Receiver");
         ImGui::PopFont();
@@ -753,10 +754,10 @@ int run_gui(const std::string& options) {
                   "direction-based help off."
             : !stats.armed && simulate && settings.mouse_backend != 0
                 ? "Practice is ready. Enabling mouse control moves the real mouse."
-            : !stats.armed ? "Session ready. You can inspect the video before enabling mouse control."
-            : !stats.active ? "Mouse control is enabled. Check When it runs for the activation settings."
-            : simulate && settings.mouse_backend == 0 ? "Mouse control is active on the simulator."
-                                                       : "Mouse control is active.";
+            : !stats.armed ? "Show preview to check the video, then enable mouse control."
+            : !stats.active ? "Check the activation settings in When it runs."
+            : stats.reacquiring_target ? "Looking for the current target. Assistance is paused."
+                                       : "Mouse control is active.";
         ImGui::BeginDisabled(busy() || test_hub.running() || !setup_ready || pi_search.valid());
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(.13f, .46f, .80f, 1));
         if (passive_selected) {
@@ -825,8 +826,31 @@ int run_gui(const std::string& options) {
                 ImGui::EndDisabled();
             }
         }
-        if (!passive_selected || page != Page::connections)
-            hint(next_step);
+        if (!passive_selected && ImGui::BeginTable("Session status", 3, ImGuiTableFlags_SizingStretchSame)) {
+            const char* output = settings.mouse_backend == 1   ? "Windows mouse"
+                                 : settings.mouse_backend == 2 ? "MAKCU"
+                                 : simulate                    ? "Simulated mouse"
+                                                               : "Raspberry Pi";
+            const char* connection = !stats.running ? "" : stats.pi_ready ? " - connected" : " - waiting";
+            const char* assist = output_operation                          ? "Operation in progress"
+                                 : !stats.running || !stats.armed          ? "Off"
+                                 : stats.active && stats.reacquiring_target ? "Paused for target"
+                                 : !stats.active                           ? "Enabled, waiting"
+                                                                           : "Active";
+            ImGui::TableNextColumn();
+            ImGui::TextDisabled("Video");
+            ImGui::TextUnformatted(advanced_video);
+            ImGui::TableNextColumn();
+            ImGui::TextDisabled("Mouse output");
+            ImGui::TextWrapped("%s%s", output, connection);
+            ImGui::TableNextColumn();
+            ImGui::TextDisabled("Mouse assist");
+            ImGui::TextUnformatted(assist);
+            ImGui::EndTable();
+            ImGui::TextWrapped("%s", next_step);
+        } else if (passive_selected && page != Page::connections) {
+            ImGui::Text("Video  %s", receiver::video_state_label(video_state));
+        }
         if ((!passive_selected && !stats.error.empty()) || !error.empty()) {
             ImGui::TextColored(ImVec4(1, .65f, .5f, 1), "Unable to finish that step");
             ImGui::TextWrapped("%s", error.empty() ? stats.error.c_str() : error.c_str());
@@ -839,7 +863,7 @@ int run_gui(const std::string& options) {
             ImGui::TextWrapped("%s", notice.c_str());
         ImGui::Spacing();
 
-        const float body_height = std::max(100.f, ImGui::GetContentRegionAvail().y - 34);
+        const float body_height = std::max(100.f, ImGui::GetContentRegionAvail().y);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16, 14));
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8, 4));
         ImGui::BeginChild("Settings navigation", ImVec2(190, body_height), ImGuiChildFlags_Borders);
@@ -1236,8 +1260,26 @@ int run_gui(const std::string& options) {
         if (rendered_page == Page::models) {
 
             const bool columns = setting_columns("Model groups");
-            section("Choose a model", "Switch models without reconnecting. Your previous model stays "
-                                      "available if loading fails.");
+            const bool model_ready = stats.running && !stats.model_loading && stats.model_revision &&
+                                     !stats.calibration_only && !simulate && settings.color.mode != 1;
+            section("Choose a model");
+            if (model_ready) {
+                ImGui::TextWrapped("Current runtime  %s", stats.backend.c_str());
+                ImGui::Text("Active input size  %d x %d", settings.input_size, settings.input_size);
+            } else if (stats.running && settings.color.mode == 1) {
+                ImGui::TextUnformatted("Current runtime  HSV color targeting");
+            } else if (stats.running && simulate) {
+                ImGui::TextUnformatted("Current runtime  Practice detections");
+            } else if (!stats.running) {
+                hint("Start a live session to see the active model and runtime.");
+            }
+#ifdef RECEIVER_HAS_TENSORRT
+            hint(".pt uses PyTorch. .onnx and .engine use TensorRT.");
+#else
+            hint(".pt uses PyTorch. .onnx and .engine require a TensorRT build of Receiver.");
+#endif
+            if (stats.running && simulate)
+                hint("Stop practice to choose a model for a live session.");
             ImGui::BeginDisabled(busy() || stats.model_loading || stats.benchmarking ||
                                  (stats.running && simulate));
             input_string("Model file", model_draft);
@@ -1271,7 +1313,6 @@ int run_gui(const std::string& options) {
             changed |= ImGui::Checkbox("Use model-recommended input size", &settings.auto_size);
             if (!settings.auto_size)
                 changed |= number_input("Input resolution", &settings.input_size, 32, 160);
-            ImGui::Text("Current size: %d x %d", settings.input_size, settings.input_size);
             if (!stats.running && settings.auto_size)
                 hint("The model's preferred size will be read when you start.");
             changed |= number_input("Inference FPS limit (0 = unlimited)", &settings.inference_fps, 10);
@@ -1302,11 +1343,19 @@ int run_gui(const std::string& options) {
             if (columns)
                 ImGui::TableNextColumn();
             section("Performance benchmark",
-                    "Measures processing time on a received picture. Lowest latency uses the current "
-                    "input size. Mouse control stays off.");
+                    "Repeats inference on one received picture to compare processing speed. Mouse control stays off.");
+            const char* benchmark_wait =
+                stats.benchmarking        ? "Measuring model performance..."
+                : simulate                ? "Switch to a live model session to measure inference."
+                : settings.color.mode == 1 ? "Choose Model targets to measure inference."
+                : !stats.running          ? "Start the session and wait for a picture."
+                : output_operation || busy() ? "Wait for the current session operation to finish."
+                : stats.calibration_only  ? "Start a live model session after calibration."
+                : stats.model_loading     ? "Wait for the model to finish loading."
+                : !stats.video_complete_ns ? "Waiting for a picture from your video source."
+                                           : nullptr;
+            ImGui::BeginDisabled(benchmark_wait != nullptr);
             combo("Optimization goal", &performance_goal, "Lowest latency\0Balanced\0Lower GPU load\0");
-            ImGui::BeginDisabled(settings.color.mode == 1 || !stats.running || simulate ||
-                                 stats.model_loading || stats.benchmarking || busy());
             if (ImGui::Button("Measure model performance")) {
                 try {
                     app.benchmark(receiver::PerformanceGoal(performance_goal));
@@ -1316,6 +1365,10 @@ int run_gui(const std::string& options) {
                 }
             }
             ImGui::EndDisabled();
+            if (benchmark_wait)
+                ImGui::TextWrapped("%s", benchmark_wait);
+            else if (!settings.preview)
+                hint("Show preview to keep a picture available for measurement.");
             if (stats.benchmarking && ImGui::Button("Cancel measurement"))
                 app.cancel_benchmark();
             if (!stats.benchmark.samples.empty() &&
@@ -1598,18 +1651,6 @@ int run_gui(const std::string& options) {
                 hint("Preference can add a class outside the normal class filter. Confidence and search "
                      "radius still apply. Near mode needs a normal target of a different class.");
             }
-            changed |= ImGui::Checkbox("Target lock", &settings.persistence);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip(
-                    "Reduce switching between nearby detections. Matching options appear when enabled.");
-            if (settings.persistence) {
-                changed |= slider_float("Maximum target displacement", &t.sticky_distance, 0, 500, "%.0f px");
-                hint("0 matches by box overlap only. Large distances can confuse nearby objects of the same "
-                     "class.");
-                if (ImGui::CollapsingHeader("Advanced target matching"))
-                    changed |=
-                        slider_float("Required box overlap", &settings.persistence_iou, .01f, 1, "%.2f IoU");
-            }
             ImGui::EndDisabled();
             section("Aim area (FOV)", "Sets how far from the crosshair Receiver looks for targets.");
             changed |= slider_float("Search radius", &settings.fov_radius, 0, 1024, "%.0f px");
@@ -1655,6 +1696,20 @@ int run_gui(const std::string& options) {
             }
             if (columns)
                 ImGui::TableNextColumn();
+            section("Target tracking");
+            ImGui::BeginDisabled(c.mode == 1);
+            changed |= ImGui::Checkbox("Keep current target", &settings.persistence);
+            static const auto hold_hint = "Follows the same object as it moves and waits up to " +
+                                          std::to_string(receiver::TrackingSettings::target_reacquire_ms) +
+                                          " ms for a fresh match before switching.";
+            hint(hold_hint.c_str());
+            if (settings.persistence) {
+                changed |= slider_float("Match distance", &t.sticky_distance, 0, 500, "%.0f px");
+                hint("Distance from the expected target position. 0 uses box overlap.");
+                if (ImGui::CollapsingHeader("Advanced target matching"))
+                    changed |= slider_float("Required box overlap", &settings.persistence_iou, .01f, 1, "%.2f IoU");
+            }
+            ImGui::EndDisabled();
             section("Aim point inside the box",
                     "Percentages position the point within each selected detection.");
             if (ImGui::Button("Box center")) {
@@ -2284,6 +2339,40 @@ int run_gui(const std::string& options) {
         }
 
         if (rendered_page == Page::diagnostics) {
+            constexpr size_t capture_to_detection_row = 6;
+            if (current_ns >= next_timing_refresh) {
+                const auto samples = app.stats();
+                const std::array series{&samples.reassembly, &samples.control_handoff, &samples.upload,
+                                        &samples.inference, &samples.postprocess, &samples.submit,
+                                        &samples.capture_to_detection, &samples.receiver_total};
+                for (size_t i = 0; i < series.size(); ++i) {
+                    timings[i] = series[i]->percentiles();
+                    timing_counts[i] = series[i]->count;
+                }
+                latency[graph++ % latency.size()] = float(timings.back()[1]);
+                next_timing_refresh = current_ns + 250'000'000;
+            }
+            section("Session performance");
+            if (settings.color.mode == 1) {
+                ImGui::TextUnformatted("HSV color targeting");
+            } else {
+                const auto detection_span = stats.last_detection_ns - stats.first_detection_ns;
+                if (receiving && stats.detection_frames > 1 && detection_span > 0)
+                    ImGui::Text("%s  %.1f FPS (session average)", simulate ? "Practice detections" : "Detections",
+                                double(stats.detection_frames - 1) * 1e9 / detection_span);
+                else
+                    ImGui::TextUnformatted("Detection rate  Waiting for samples");
+                if (stats.running && timing_counts[capture_to_detection_row])
+                    ImGui::Text("Capture to detection  %.2f ms p95", timings[capture_to_detection_row][1]);
+                else
+                    ImGui::TextUnformatted("Capture to detection  Waiting for samples");
+            }
+            ImGui::Text("Stale frames or results  %llu   |   Expired network frames  %llu",
+                        static_cast<unsigned long long>(stats.stale),
+                        static_cast<unsigned long long>(stats.network.expired));
+            if (simulate)
+                hint("Practice measures the video and control paths with example detections.");
+            ImGui::Spacing();
 
             if (ImGui::BeginTabBar("Diagnostic views")) {
                 if (ImGui::BeginTabItem("Setup checks")) {
@@ -2395,7 +2484,7 @@ int run_gui(const std::string& options) {
                 }
                 if (ImGui::BeginTabItem("Live status and timing")) {
 
-                    hint("Technical details for checking connections and measuring performance.");
+                    section("Connection and output details");
                     ImGui::TextWrapped("%s | %s", stats.status.c_str(), stats.backend.c_str());
                     if (settings.frame_source == "local")
                         ImGui::Text("Video: local display %d | Timing: receiver clock",
@@ -2473,19 +2562,7 @@ int run_gui(const std::string& options) {
                                 static_cast<unsigned long long>(stats.network.pool_drops));
                     ImGui::Text("Oversized datagrams: %llu",
                                 static_cast<unsigned long long>(stats.network.oversized));
-                    const auto timing_now = receiver::now_ns();
-                    if (timing_now >= next_timing_refresh) {
-                        const auto samples = app.stats();
-                        const std::array series{&samples.reassembly, &samples.control_handoff, &samples.upload,
-                                                &samples.inference, &samples.postprocess, &samples.submit,
-                                                &samples.capture_to_detection, &samples.receiver_total};
-                        for (size_t i = 0; i < series.size(); ++i) {
-                            timings[i] = series[i]->percentiles();
-                            timing_counts[i] = series[i]->count;
-                        }
-                        latency[graph++ % latency.size()] = float(timings.back()[1]);
-                        next_timing_refresh = timing_now + 250'000'000;
-                    }
+                    section("Timing breakdown");
                     if (ImGui::BeginTable("Timings", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
                         for (auto label : {"Stage", "p50 ms", "p95 ms", "p99 ms"})
                             ImGui::TableSetupColumn(label);
@@ -2531,30 +2608,6 @@ int run_gui(const std::string& options) {
         ImGui::PopItemWidth();
         ImGui::EndChild();
         ImGui::EndChild();
-        ImGui::PushFont(detail_font);
-        ImGui::Separator();
-        if (passive_selected) {
-            ImGui::TextDisabled("UDP VIDEO");
-            if (rendered_page != Page::connections) {
-                ImGui::SameLine();
-                ImGui::TextUnformatted(receiver::video_state_label(video_state));
-            }
-        } else if (ImGui::BeginTable("Connection overview", 3, ImGuiTableFlags_SizingStretchSame)) {
-            for (auto item : {std::pair{"VIDEO", advanced_video},
-                              {settings.mouse_backend == 1   ? "WINDOWS MOUSE"
-                               : settings.mouse_backend == 2 ? "MAKCU"
-                               : simulate                    ? "SIMULATOR"
-                                                             : "MOUSE DEVICE",
-                               stats.pi_ready ? "Connected" : "Waiting"},
-                              {"MOUSE CONTROL", stats.active ? "Active" : stats.armed ? "Enabled" : "Disabled"}}) {
-                ImGui::TableNextColumn();
-                ImGui::TextDisabled("%s", item.first);
-                ImGui::SameLine();
-                ImGui::TextUnformatted(item.second);
-            }
-            ImGui::EndTable();
-        }
-        ImGui::PopFont();
         if (changed) {
             try {
                 receiver::validate(settings);

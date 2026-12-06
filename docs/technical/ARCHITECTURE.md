@@ -690,10 +690,12 @@ aim point is `box_origin + box_size * aim_fraction + pixel_offset` on each axis.
 The controller tests that point against the active search circle and ranks
 eligible boxes by closest point to the reference or highest confidence.
 
-With **Keep the current target** enabled, the controller first looks for the
-previous class with sufficient intersection over union. A positive **Maximum
-target displacement** also allows a bounded center-to-center match. A value of
-zero uses overlap alone. This is geometric persistence in capture coordinates.
+With **Keep current target** enabled, the controller uses recent box motion and
+capture timestamps to estimate where the target should appear in the next
+frame. It selects the nearest eligible box of the same class that overlaps the
+estimate enough. A positive **Match distance** also allows a center-to-center
+match within that distance. If a track loses its match, corrections pause for
+up to 80 ms from the last match before the controller can pick another target.
 Holding the configured dynamic search-area button substitutes the alternate
 radius. Activation still follows the settings on the **Activation** page.
 
@@ -703,7 +705,7 @@ radius. Activation still follows the settings on the **Activation** page.
 | --- | --- |
 | **Off** | Select using the normal class filter, priority, and persistence. |
 | **Whenever available** | Give eligible preferred detections their own selection pass. If none qualify, select normally. A newly eligible preferred detection can replace a locked normal target. |
-| **Near the normal target** | First choose a normal detection, excluding the preferred class. Then search for the preferred class near that specific box. Keep the normal target when no preferred detection qualifies. If no normal detection exists, output has no target. |
+| **Near the normal target** | First choose a normal detection, excluding the preferred class. Then search for the preferred class near that specific box. Keep the normal target when no preferred detection qualifies. A lost normal target pauses corrections during reacquisition. |
 
 The preferred class survives the decoder's normal class filter. It must still
 pass confidence, search-radius, and duplicate suppression checks. In the

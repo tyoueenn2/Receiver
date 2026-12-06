@@ -53,6 +53,7 @@ def main():
                    ('silent aim','silent-aim'),('move, click, and return','silent-aim'),
                    ('dataset','data-capture'),('mouse sensitivity','movement'),
                    ('maximum frame age','activation'),('class preference','targeting'),
+                   ('keep current target','targeting'),
                    ('proximity','targeting'),('hsv','targeting'),('separate window','preview'),
                    ('setup file',['connections','profiles']),('python','connections'),
                    ('discover','connections'),
