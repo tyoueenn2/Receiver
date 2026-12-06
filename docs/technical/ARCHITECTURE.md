@@ -784,11 +784,26 @@ Shaping operates on each current correction. No future path points are queued.
 | Ease in | Scale strength from zero using elapsed progress and the configured exponent. |
 | Adaptive | Reduce strength near the selected point, reaching full strength at the configured approach distance. |
 | Smooth noise | Interpolate bounded random variation perpendicular to the correction. |
+| Minimum jerk | Replan a smooth correction toward the current aim point on each fresh result. |
 
 Small random variations add bounded jitter at a selectable interval. Noise
 and jitter fade inside 20 capture pixels and stop in the dead zone. See
 [correction implementation](https://github.com/tyoueenn2/Receiver/blob/HEAD/src/control.cpp) and
 [settings types](https://github.com/tyoueenn2/Receiver/blob/HEAD/include/receiver/control.hpp).
+
+### Minimum jerk
+
+Under **Movement → Customize movement path → Path style**, choose **Minimum
+jerk**. The **Planning horizon** defaults to 140 ms and accepts 60–300 ms.
+Sensitivity and the optional direction multiplier set the goal in mouse counts.
+The quintic plan starts with the current correction velocity and acceleration
+and ends at the goal at rest. Receiver sends only the step for the elapsed
+interval. The horizon controls smoothing for this path.
+
+The path uses the existing activation, search radius, dead zone, device limits,
+and maximum correction controls. Target changes, stale results and release clear
+the motion state. The headless equivalent is
+`"humanization": {"enabled": true, "path": 7, "minimum_jerk_ms": 140}`.
 
 ### Direction-based assistance
 

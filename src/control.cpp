@@ -190,10 +190,90 @@ std::vector<Detection> decode_yolo(std::span<const float> out, int count, int nc
     }
     return kept;
 }
+namespace {
+struct MinimumJerkStep {
+    double displacement, velocity, acceleration;
+};
+
+MinimumJerkStep plan_minimum_jerk_axis(double error, double velocity, double acceleration, double horizon,
+                                       double phase) {
+    // Position starts at zero with the current derivatives and reaches error at rest.
+    const double c1 = velocity * horizon;
+    const double c2 = .5 * acceleration * horizon * horizon;
+    const double c3 = 10 * error - 6 * c1 - 3 * c2;
+    const double c4 = -15 * error + 8 * c1 + 3 * c2;
+    const double c5 = 6 * error - 3 * c1 - c2;
+    const double t = phase;
+    return {
+        t * (c1 + t * (c2 + t * (c3 + t * (c4 + t * c5)))),
+        (c1 + t * (2 * c2 + t * (3 * c3 + t * (4 * c4 + t * 5 * c5)))) / horizon,
+        (2 * c2 + t * (6 * c3 + t * (12 * c4 + t * 20 * c5))) / (horizon * horizon),
+    };
+}
+
+double accumulated_step(double step, double carry, double lower, double upper) {
+    return std::clamp(std::clamp(step, lower, upper) + carry, lower, upper);
+}
+} // namespace
+
+std::pair<int, int> Controller::minimum_jerk_correction(std::array<double, 2> goal, double elapsed, double horizon,
+                                                       const std::array<int, 2>& lower,
+                                                       const std::array<int, 2>& upper) {
+    auto clear_motion = [&] {
+        jerk_velocity_ = jerk_acceleration_ = {};
+        residual_x_ = residual_y_ = 0;
+    };
+    constexpr double max_interval = .1;
+    if (elapsed <= 0 || (goal[0] == 0 && goal[1] == 0)) {
+        clear_motion();
+        return {};
+    }
+    if (elapsed > max_interval)
+        clear_motion();
+    const double dt = std::min(elapsed, max_interval);
+    const double phase = std::min(dt / horizon, 1.);
+    auto plan = [&] {
+        return std::array{
+            plan_minimum_jerk_axis(goal[0], jerk_velocity_[0], jerk_acceleration_[0], horizon, phase),
+            plan_minimum_jerk_axis(goal[1], jerk_velocity_[1], jerk_acceleration_[1], horizon, phase),
+        };
+    };
+    auto next = plan();
+    if (next[0].displacement * goal[0] + next[1].displacement * goal[1] < 0) {
+        clear_motion();
+        next = plan();
+    }
+
+    const std::array carry{residual_x_, residual_y_};
+    std::array<double, 2> step{};
+    for (size_t axis = 0; axis < step.size(); ++axis)
+        step[axis] = accumulated_step(next[axis].displacement, carry[axis], lower[axis], upper[axis]);
+    const auto bounded = step;
+    const double advance = step[0] * goal[0] + step[1] * goal[1];
+    // A count on either axis must remain reachable for fractional endpoints.
+    const double endpoint = std::max(goal[0] * goal[0] + goal[1] * goal[1], std::abs(goal[0]) + std::abs(goal[1]));
+    const bool reached_endpoint = advance > endpoint;
+    if (reached_endpoint)
+        for (double& component : step)
+            component *= endpoint / advance;
+
+    const std::array sent{int(std::trunc(step[0])), int(std::trunc(step[1]))};
+    for (size_t axis = 0; axis < step.size(); ++axis) {
+        const bool limited = next[axis].displacement < lower[axis] || next[axis].displacement > upper[axis] ||
+                             bounded[axis] != next[axis].displacement + carry[axis];
+        jerk_velocity_[axis] = reached_endpoint ? 0 : limited ? sent[axis] / dt : next[axis].velocity;
+        jerk_acceleration_[axis] = reached_endpoint || limited ? 0 : next[axis].acceleration;
+    }
+    residual_x_ = step[0] - sent[0];
+    residual_y_ = step[1] - sent[1];
+    return {sent[0], sent[1]};
+}
+
 void Controller::reset() {
     previous_.reset();
     previous_base_.reset();
     residual_x_ = residual_y_ = smooth_x_ = smooth_y_ = 0;
+    jerk_velocity_ = jerk_acceleration_ = {};
     last_ = 0;
     predictor_.reset();
     acquired_ = jitter_at_ = noise_at_ = 0;
@@ -315,6 +395,7 @@ Correction Controller::update(const std::vector<Detection>& ds, int width, int h
     }
     if (target_only)
         return {0, 0, *best, x, y};
+    const double elapsed = last_ ? double(now - last_) / 1e9 : 0;
     bool same = previous_ && matches(*previous_, *best) &&
                 (!nearby || (previous_base_ && base && matches(*previous_base_, *base)));
     if (!same) {
@@ -340,8 +421,9 @@ Correction Controller::update(const std::vector<Detection>& ds, int width, int h
     }
     double vx = ex * s.gain_x, vy = ey * s.gain_y;
     const auto& h = s.humanization;
+    const bool minimum_jerk = h.uses_minimum_jerk();
     double distance = std::hypot(ex, ey);
-    if (h.enabled && !h.uses_abcurves() && distance > s.deadzone) {
+    if (h.enabled && !minimum_jerk && !h.uses_abcurves() && distance > s.deadzone) {
         double progress = std::clamp(double(now - acquired_) / (h.duration_ms * 1e6), 0., 1.);
         double length = std::hypot(vx, vy);
         double px = length ? -vy / length : 0, py = length ? vx / length : 0;
@@ -382,7 +464,7 @@ Correction Controller::update(const std::vector<Detection>& ds, int width, int h
             vy += jitter_y_ * amount;
         }
     }
-    if (s.smoothing_ms > 0 || h.ema_enabled) {
+    if (!minimum_jerk && (s.smoothing_ms > 0 || h.ema_enabled)) {
         double dt = last_ ? std::clamp(double(now - last_) / 1e6, 0.0, 100.0) : 1000.0 / 120;
         double a = h.ema_enabled ? h.ema_alpha : -std::expm1(-dt / s.smoothing_ms);
         smooth_x_ += a * (vx - smooth_x_);
@@ -412,10 +494,12 @@ Correction Controller::update(const std::vector<Detection>& ds, int width, int h
     }
     const int minx = std::max(-s.max_step, limits.xmin), maxx = std::min(s.max_step, limits.xmax),
               miny = std::max(-s.max_step, limits.ymin), maxy = std::min(s.max_step, limits.ymax);
-    vx = std::clamp(vx, double(minx), double(maxx));
-    vy = std::clamp(vy, double(miny), double(maxy));
-    double ax = std::clamp(vx + residual_x_, double(minx), double(maxx)),
-           ay = std::clamp(vy + residual_y_, double(miny), double(maxy));
+    if (minimum_jerk) {
+        const auto [dx, dy] = minimum_jerk_correction({vx, vy}, elapsed, h.minimum_jerk_ms / 1000.,
+                                                      {minx, miny}, {maxx, maxy});
+        return {dx, dy, *best, x, y, strength};
+    }
+    double ax = accumulated_step(vx, residual_x_, minx, maxx), ay = accumulated_step(vy, residual_y_, miny, maxy);
     int dx = int(std::trunc(ax)), dy = int(std::trunc(ay));
     residual_x_ = ax - dx;
     residual_y_ = ay - dy;

@@ -82,7 +82,8 @@ constexpr PageInfo settings_pages[] = {
      "stop safety maximum"},
     {Page::movement, "movement", "Movement", "Controls",
      "Adjust sensitivity, smoothing, and the path of each mouse correction.",
-     "mouse control motion humanization abcurves ema gain speed deadzone curve bezier jitter noise directional direction "
+     "mouse control motion humanization abcurves minimum jerk planning horizon ema gain speed deadzone curve "
+     "bezier jitter noise directional direction "
      "aim assist strength maximum correction limits response units counts calibrate calibration"},
     {Page::auto_click, "auto-click", "Triggerbot", "Controls",
      "Click automatically when a selected target stays under the crosshair.",
@@ -1714,6 +1715,7 @@ int run_gui(const std::string& options) {
             changed |= slider_float("Horizontal sensitivity", &settings.gain_x, 0, 2, "%.2f");
             changed |= slider_float("Vertical sensitivity", &settings.gain_y, 0, 2, "%.2f");
             section("Smoothing", "Reduce sudden changes between corrections.");
+            ImGui::BeginDisabled(h.uses_minimum_jerk());
             int smoothing = h.ema_enabled ? 2 : settings.smoothing_ms > 0 ? 1 : 0;
             if (combo("Smoothing method", &smoothing,
                       "None\0Time-based\0Exponential moving average (EMA)\0")) {
@@ -1728,7 +1730,11 @@ int run_gui(const std::string& options) {
                 changed |= slider_float("Smoothing time", &settings.smoothing_ms, 1, 100, "%.0f ms");
             if (smoothing == 2)
                 changed |= slider_float("EMA response", &h.ema_alpha, .01f, 1, "%.2f");
-            hint("Longer smoothing times or lower EMA response make movement smoother and slower to react.");
+            ImGui::EndDisabled();
+            if (h.uses_minimum_jerk())
+                hint("Minimum jerk sets its response using the planning horizon in Movement path.");
+            else
+                hint("Longer smoothing times or lower EMA response make movement smoother and slower to react.");
             section("Correction limits", "Limit individual movements and ignore tiny remaining errors.");
             changed |= slider_int("Maximum correction per update", &settings.max_step, 1, 127, "%d counts");
             changed |= slider_float("Dead zone around aim point", &settings.deadzone, 0, 20, "%.1f px");
@@ -1847,7 +1853,7 @@ int run_gui(const std::string& options) {
             ImGui::BeginDisabled(!h.enabled);
             changed |= combo("Path style", &h.path,
                              "Straight\0Curved (Bezier)\0Gradual acceleration\0Slower near the "
-                             "target\0Smooth random variation\0ABCurves\0ABCurves (additive)\0");
+                             "target\0Smooth random variation\0ABCurves\0ABCurves (additive)\0Minimum jerk\0");
             if (h.path == 1)
                 changed |= percent_slider("Curve strength", h.curve);
             if (h.path == 1 || h.path == 2)
@@ -1881,6 +1887,11 @@ int run_gui(const std::string& options) {
                 hint("Install ABCurves 2 and use a Pi proxy with live physical report history.");
                 if (!stats.movement_status.empty())
                     ImGui::TextWrapped("%s", stats.movement_status.c_str());
+            } else if (h.path == receiver::HumanizationSettings::minimum_jerk_path) {
+                changed |= slider_float("Planning horizon", &h.minimum_jerk_ms,
+                                        receiver::HumanizationSettings::minimum_jerk_min_ms,
+                                        receiver::HumanizationSettings::minimum_jerk_max_ms, "%.0f ms");
+                hint("Replans from the current movement on each fresh frame. Shorter horizons respond faster.");
             } else if (ImGui::CollapsingHeader("Random jitter")) {
                 changed |= slider_float("Jitter amount", &h.jitter, 0, 20, "%.1f counts");
                 changed |= slider_float("Jitter interval", &h.jitter_interval_ms, 8, 250, "%.0f ms");
