@@ -53,6 +53,18 @@ For more connection and runtime settings, see the
 [machine setup file](technical/MACHINE_SETUP.md). For display requirements, see
 [Local desktop capture](technical/LOCAL_CAPTURE.md).
 
+## Start from a saved session preset
+
+In **Setup**, open **Save or manage session presets**, enter a name like
+**This PC** or **Sender + Pi**, and save the current settings. Receiver
+remembers the video source, connections, model, and aim settings locally.
+
+Next time you open Receiver, select **Start [name]** at the top of Setup.
+The session starts disarmed. After you stop it, Receiver returns to your
+previous setup. A preset does not change `setup.json` or start image
+collection. To keep tuning changes, use **Update preset from current
+settings**. Start FrameSender separately if the setup uses network video.
+
 ## Use Receiver shortcuts from the FrameSender PC
 
 1. In Receiver's **Setup → Shortcuts**, select **Pair a Sender for shortcuts**

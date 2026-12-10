@@ -1,6 +1,7 @@
 #pragma once
 #include "model.hpp"
 #include <filesystem>
+#include <optional>
 namespace receiver {
 nlohmann::json settings_json(const Settings& settings);
 Settings settings_from_json(const nlohmann::json& value);
@@ -11,10 +12,16 @@ struct LibraryEntry {
     std::string name;
     bool model = false;
 };
+struct SessionPreset {
+    std::string name;
+    Settings settings;
+    bool practice = false;
+};
 class Preferences {
     std::filesystem::path root_;
     nlohmann::json models_ = nlohmann::json::object();
     nlohmann::json setup_ = nlohmann::json::object();
+    std::optional<nlohmann::json> session_setup_;
     std::vector<std::filesystem::path> model_dirs_{"models"}, profile_dirs_{"profiles"};
     static std::string key(const std::string& model);
 
@@ -27,6 +34,11 @@ class Preferences {
         return root_ / "setup.json";
     }
     Settings apply_setup(const Settings& settings) const;
+    void use_session_setup(const Settings& settings);
+    void clear_session_setup() { session_setup_.reset(); }
+    std::vector<SessionPreset> session_presets() const;
+    void save_session_preset(const SessionPreset& preset, bool replace = false) const;
+    void remove_session_preset(const std::string& name) const;
     Settings reload_setup(const Settings& settings);
     Settings connect_pi(const Settings& settings, const std::string& ip, uint16_t port);
     Settings connect_makcu(const Settings& settings, const std::string& port);
