@@ -301,6 +301,42 @@ void setup_workflows(const std::filesystem::path& root) {
     fresh.load();
     CHECK(fresh.current.sender_ip == "192.168.1.22" && fresh.current.pi_port == 12345);
 }
+void session_presets(const std::filesystem::path& root) {
+    Preferences first(root / "presets");
+    first.load();
+    auto machine_defaults = read_json_file(first.setup_path());
+    Settings config = first.current;
+    config.frame_port = 5380;
+    config.sender_ip = "192.0.2.20";
+    config.model = "weights.pt";
+    config.collection.enabled = true;
+    first.save_session_preset({"Sender + Pi", config, false});
+    rejects([&] { first.save_session_preset({"Sender + Pi", config, false}); });
+    rejects([&] { first.save_session_preset({"bad##name", config, false}); });
+    CHECK(read_json_file(first.setup_path()) == machine_defaults);
+    Preferences restarted(root / "presets");
+    restarted.load();
+    auto entries = restarted.session_presets();
+    CHECK(entries.size() == 1 && entries.front().name == "Sender + Pi" && !entries.front().practice);
+    CHECK(std::filesystem::path(entries.front().settings.model).is_absolute());
+    CHECK(!entries.front().settings.collection.enabled);
+    restarted.use_session_setup(entries.front().settings);
+    CHECK(restarted.apply_setup(restarted.current).sender_ip == config.sender_ip &&
+          restarted.apply_setup(restarted.current).frame_port == 5380);
+    const auto profile = (root / "ordinary-profile.json").string();
+    save_settings(restarted.current, profile);
+    CHECK(restarted.load_profile(profile).frame_port == 5380);
+    CHECK(restarted.select_model(restarted.current, "another.pt").sender_ip == config.sender_ip);
+    restarted.clear_session_setup();
+    CHECK(restarted.apply_setup(restarted.current).frame_port == machine_defaults.at("frame_port"));
+    config.frame_port = 5381;
+    restarted.save_session_preset({"Sender + Pi", config, true}, true);
+    CHECK(restarted.session_presets().front().practice &&
+          restarted.session_presets().front().settings.frame_port == 5381);
+    restarted.remove_session_preset("Sender + Pi");
+    CHECK(restarted.session_presets().empty());
+    CHECK(read_json_file(restarted.setup_path()) == machine_defaults);
+}
 void app_workflows() {
     Settings s;
     s.model = "first.pt";
@@ -478,6 +514,7 @@ int main() {
     auto root = std::filesystem::temp_directory_path() / ("receiver workflow " + std::to_string(now_ns()));
     try {
         std::filesystem::create_directories(root / "models");
+        session_presets(root);
         auto data = onnx();
         auto info = inspect_onnx(data);
         CHECK(info.fixed_size == 640 && !info.dynamic && info.names.size() == 2);

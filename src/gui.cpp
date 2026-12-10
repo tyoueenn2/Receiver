@@ -82,7 +82,7 @@ constexpr PageInfo settings_pages[] = {
      "Preview incoming video or configure a full session.",
      "connections setup file json reload python runtime practice demo network ip address ports raspberry pi "
      "mouse output backend video input local windows capture udp display desktop makcu serial com usb "
-     "discover find connect auto connector preview only sender ipv4 guided ready check"},
+     "discover find connect auto connector preview only sender ipv4 guided ready check session presets"},
     {Page::models, "models", "Model", "Session",
      "Load a detection model and choose its speed and input size.",
      "onnx pt engine runtime gpu fps performance benchmark image resolution inference"},
@@ -288,7 +288,9 @@ int run_gui(const std::string& options) {
     bool demo = options.find("--demo") != std::string::npos;
     const bool passive_smoke = smoke && options.find("--test-passive-preview") != std::string::npos;
     const bool guided_smoke = smoke && options.find("--test-guided-setup") != std::string::npos;
-    bool passive_selected = passive_smoke || guided_smoke || (!smoke && !demo);
+    const bool preset_smoke = smoke && options.find("--test-session-preset") != std::string::npos;
+    bool passive_selected = passive_smoke || guided_smoke || preset_smoke || (!smoke && !demo);
+    bool preset_smoke_clicked = false;
     SetupStep setup_step = guided_smoke ? SetupStep::shortcuts : SetupStep::video;
     std::optional<PreviewSource> running_preview_source, checked_preview_source;
     bool setup_delete_seen = false;
@@ -426,6 +428,14 @@ int run_gui(const std::string& options) {
     int last_topmost = -1;
     int last_stream_guard = -1;
     receiver::Preferences preferences;
+    struct PresetSession {
+        std::string name, profile;
+        receiver::Settings before;
+        bool practice, guided;
+    };
+    std::optional<PresetSession> preset_session;
+    std::vector<receiver::SessionPreset> presets;
+    std::string preset_name;
     bool setup_ready = smoke || demo;
     bool preferences_dirty = false;
     int64_t preferences_changed = 0, library_updated = 0;
@@ -433,7 +443,7 @@ int run_gui(const std::string& options) {
     std::string model_draft, model_filter, profile_filter;
     int performance_goal = 1;
     std::vector<receiver::LibraryEntry> library;
-    if (!smoke && !demo) {
+    if ((!smoke && !demo) || preset_smoke) {
         try {
             preferences.load();
             setup_ready = true;
@@ -443,6 +453,13 @@ int run_gui(const std::string& options) {
                 simulate = false;
         } catch (const std::exception& e) {
             error = e.what();
+        }
+    }
+    if ((!smoke && !demo) || preset_smoke) {
+        try {
+            presets = preferences.session_presets();
+        } catch (const std::exception& e) {
+            notice = std::string("Session presets could not be loaded: ") + e.what();
         }
     }
     std::unique_ptr<receiver::DiscoveryBeacon> discovery_beacon;
@@ -505,7 +522,7 @@ int run_gui(const std::string& options) {
     };
     auto open_model = [&](const std::string& path) {
         try {
-            if (!settings.model.empty())
+            if (!preset_session && !settings.model.empty())
                 preferences.save(app.status().running ? app.settings() : settings, profile, names);
             auto selected = preferences.select_model(settings, path);
             if (selected.color.mode != 1)
@@ -574,6 +591,60 @@ int run_gui(const std::string& options) {
     Texture inline_texture;
     receiver::gui::PreviewWindow separate_preview;
     bool pending_preview_close = false;
+    const auto refresh_setup_drafts = [&] {
+        model_draft = settings.model;
+        sender_draft = settings.sender_ip;
+        pi_draft = settings.pi_ip;
+        makcu_draft = settings.makcu_port;
+        guided_mouse_backend = settings.mouse_backend;
+        class_text.clear();
+        names.clear();
+    };
+    const auto restore_before_preset = [&] {
+        if (!preset_session)
+            return;
+        preferences.clear_session_setup();
+        settings = std::move(preset_session->before);
+        profile = std::move(preset_session->profile);
+        simulate = preset_session->practice;
+        passive_selected = preset_session->guided;
+        preset_session.reset();
+        setup_step = SetupStep::video;
+        refresh_setup_drafts();
+    };
+    const auto launch_preset = [&](const receiver::SessionPreset& preset) {
+        try {
+            auto cfg = preset.settings;
+            if (!windows_desktop && (cfg.frame_source == "local" || cfg.mouse_backend == 1))
+                throw std::runtime_error("This preset needs Windows desktop capture or Windows mouse output");
+            if (!preset.practice && cfg.color.mode != 1) {
+                if (cfg.model.empty() || !std::filesystem::is_regular_file(cfg.model))
+                    throw std::runtime_error("The preset's model is missing. Choose a model and update the preset");
+                receiver::select_backend(cfg);
+            }
+            receiver::validate(cfg);
+            cfg.collection.enabled = false;
+            video_preview.stop();
+            inline_texture.clear();
+            running_preview_source.reset();
+            checked_preview_source.reset();
+            preset_session.emplace(PresetSession{preset.name, profile, settings, simulate, passive_selected});
+            preferences.use_session_setup(cfg);
+            settings = std::move(cfg);
+            profile.clear();
+            simulate = preset.practice;
+            passive_selected = false;
+            refresh_setup_drafts();
+            go_to(Page::connections);
+            // App::start creates a fresh, disarmed session; never carry the preceding armed state.
+            start_session(simulate);
+            notice.clear();
+            error.clear();
+        } catch (const std::exception& e) {
+            restore_before_preset();
+            error = e.what();
+        }
+    };
     std::array<float, 180> latency{};
     size_t graph = 0;
     constexpr std::array timing_labels{"Build picture", "Wake movement worker", "Prepare image",
@@ -587,7 +658,10 @@ int run_gui(const std::string& options) {
     ImVec2 last_display_size(compact ? 1060.f : 1280.f, compact ? 740.f : 900.f);
     bool saw_waiting = false, saw_live = false, saw_stale = false, drew_passive_frame = false;
     bool saw_sender_mismatch = false;
-    if (passive_smoke) {
+    if (preset_smoke) {
+        if (presets.size() != 1 || !presets.front().practice || presets.front().settings.mouse_backend != 0)
+            throw std::runtime_error("Preset smoke test requires one simulated Pi preset");
+    } else if (passive_smoke) {
         start_passive();
     } else if (!guided_smoke && (smoke || demo)) {
         simulate = true;
@@ -619,6 +693,8 @@ int run_gui(const std::string& options) {
             } catch (const std::exception& e) {
                 error = e.what();
             }
+            if (preset_session && !app.status().running)
+                restore_before_preset();
         }
         auto stats = app.status();
         auto video = video_preview.snapshot();
@@ -1196,7 +1272,82 @@ int run_gui(const std::string& options) {
                 }
             }
         };
-        if (rendered_page == Page::connections && guided_in_this_frame) {
+        if (rendered_page == Page::connections && !demo && (!smoke || preset_smoke)) {
+            if (!presets.empty() || preset_session)
+                section("Session presets");
+            if (preset_session) {
+                ImGui::TextWrapped("Current preset: %s", preset_session->name.c_str());
+                hint("Stop the session to return to your previous setup.");
+            } else if (!stats.running && !presets.empty()) {
+                hint("Start with these saved settings. Mouse control stays off.");
+                ImGui::BeginDisabled(!setup_ready || busy() || pi_search.valid() || test_hub.running());
+                const float height = float(std::min<size_t>(presets.size(), 3)) * ImGui::GetFrameHeightWithSpacing();
+                if (ImGui::BeginChild("Saved session choices", ImVec2(0, height))) {
+                    for (size_t i = 0; i < presets.size(); ++i) {
+                        const auto& preset = presets[i];
+                        ImGui::PushID(int(i));
+                        const auto label = "Start " + preset.name;
+                        const bool clicked = ImGui::Button(label.c_str());
+                        if (clicked || (preset_smoke && !preset_smoke_clicked)) {
+                            preset_smoke_clicked = preset_smoke;
+                            launch_preset(preset);
+                            if (preset_session)
+                                changed = false;
+                        }
+                        ImGui::PopID();
+                        if (preset_session)
+                            break;
+                    }
+                }
+                ImGui::EndChild();
+                ImGui::EndDisabled();
+            }
+            ImGui::BeginDisabled(!setup_ready || busy() || pi_search.valid() || test_hub.running());
+            if (ImGui::TreeNode("Save or manage session presets")) {
+                input_string("Preset name", preset_name);
+                const bool exists = std::any_of(presets.begin(), presets.end(), [&](const auto& p) {
+                    return p.name == preset_name;
+                });
+                const bool can_save = !preset_name.empty() &&
+                    ((!guided_in_this_frame && simulate) || settings.color.mode == 1 || !settings.model.empty());
+                ImGui::BeginDisabled(!can_save);
+                if (ImGui::Button(exists ? "Update preset from current settings" : "Save current settings as preset")) {
+                    try {
+                        const auto cfg = preferences.apply_setup(settings);
+                        preferences.save_session_preset({preset_name, cfg, !guided_in_this_frame && simulate}, exists);
+                        presets = preferences.session_presets();
+                        notice = "Session preset saved.";
+                        error.clear();
+                    } catch (const std::exception& e) {
+                        error = e.what();
+                    }
+                }
+                ImGui::EndDisabled();
+                if (exists && ImGui::Button("Remove named preset"))
+                    ImGui::OpenPopup("Remove session preset?");
+                if (ImGui::BeginPopupModal("Remove session preset?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+                    ImGui::Text("Remove \"%s\" from this computer?", preset_name.c_str());
+                    if (ImGui::Button("Remove preset")) {
+                        try {
+                            preferences.remove_session_preset(preset_name);
+                            presets = preferences.session_presets();
+                            notice = "Session preset removed.";
+                            error.clear();
+                        } catch (const std::exception& e) {
+                            error = e.what();
+                        }
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button("Cancel"))
+                        ImGui::CloseCurrentPopup();
+                    ImGui::EndPopup();
+                }
+                ImGui::TreePop();
+            }
+            ImGui::EndDisabled();
+        }
+        if (rendered_page == Page::connections && guided_in_this_frame && !preset_session) {
             const auto configured = preferences.apply_setup(settings);
             const bool local_video = configured.frame_source == "local";
             guided_video_checked = checked_preview_source == preview_source(configured);
@@ -1508,7 +1659,7 @@ int run_gui(const std::string& options) {
             }
             if (setup_step == SetupStep::video && ImGui::Button("Continue to model"))
                 setup_step = SetupStep::model;
-        } else if (rendered_page == Page::connections) {
+        } else if (rendered_page == Page::connections && !guided_in_this_frame) {
             section("Session type", "Advanced device session");
             ImGui::BeginDisabled(stats.running || video.running || busy() || test_hub.running() ||
                                  pi_search.valid() || smoke || demo);
@@ -2987,7 +3138,7 @@ int run_gui(const std::string& options) {
                 separate_preview.close();
             texture.clear();
         }
-        if (!smoke && !demo && preferences_dirty && !stats.model_loading && !stats.benchmarking &&
+        if (!smoke && !demo && !preset_session && preferences_dirty && !stats.model_loading && !stats.benchmarking &&
             !app.status().model_loading && !app.status().benchmarking && stats.error.empty() &&
             receiver::now_ns() - preferences_changed > 750'000'000) {
             try {
@@ -3041,6 +3192,8 @@ int run_gui(const std::string& options) {
                                                     {"label", item.label},
                                                     {"visible", visible},
                                                     {"armed", result.armed},
+                                                    {"session_preset", preset_session ? preset_session->name : ""},
+                                                    {"session_frame_port", app.settings().frame_port},
                                                     {"header_arm", arm_label},
                                                     {"header_summary", session_summary},
                                                     {"header_top_right", summary_top_right},
@@ -3101,7 +3254,7 @@ int run_gui(const std::string& options) {
             operation.get();
         } catch (...) {
         }
-    if (!smoke && !demo) {
+    if (!smoke && !demo && !preset_session) {
         try {
             if (app.status().running)
                 settings = app.settings();
