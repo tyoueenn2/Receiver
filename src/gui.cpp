@@ -723,16 +723,6 @@ int run_gui(const std::string& options) {
         const auto current_ns = receiver::now_ns();
         const bool receiving = stats.running && stats.video_complete_ns &&
                                current_ns - stats.video_complete_ns < 500'000'000;
-        const char* advanced_video = !stats.running ? "Off"
-                                     : receiving ? "Receiving"
-                                     : stats.video_complete_ns ? "Stale" : "Waiting for video";
-        ImGui::PushFont(title_font);
-        ImGui::TextUnformatted("Receiver");
-        ImGui::PopFont();
-        if (!passive_selected) {
-            ImGui::SameLine(0, 16);
-            hint(simulate ? "Practice mode" : "Live mode");
-        }
         using remote_shortcuts::Action;
         using remote_shortcuts::Outcome;
         const bool session_busy = stats.model_loading || stats.benchmarking || busy();
@@ -875,6 +865,46 @@ int run_gui(const std::string& options) {
                 invoke_action(Action::next_model);
             }
         }
+        // The header is a plain-language summary. Diagnostic details stay on their own page.
+        const bool armed = !passive_selected && stats.running && stats.armed;
+        const bool testing_output = !passive_selected && output_operation;
+        const char* arm_label = testing_output ? "Mouse test running" : armed ? "Armed" : "Disarmed";
+        const char* video_method = settings.frame_source == "local" ? "Local desktop" : "Sender (LAN)";
+        const char* mouse_method = passive_selected             ? "Off"
+                                 : settings.mouse_backend == 1 ? "Windows mouse"
+                                 : settings.mouse_backend == 2 ? "MAKCU"
+                                 : simulate                    ? "Simulated mouse" : "Raspberry Pi";
+        const char* aim_method = passive_selected ? "Off"
+                               : settings.flick.mode == receiver::AimMode::flick  ? "Flick"
+                               : settings.flick.mode == receiver::AimMode::silent ? "Silent" : "Tracking";
+        const std::string session_summary = std::string("Video: ") + video_method +
+            "  |  Mouse: " + mouse_method + "  |  Aim: " + aim_method;
+        const float header_left = ImGui::GetCursorPosX();
+        const float header_right = header_left + ImGui::GetContentRegionAvail().x;
+        const float summary_x = header_right - ImGui::CalcTextSize(arm_label).x -
+                                14 - ImGui::CalcTextSize(session_summary.c_str()).x;
+        ImGui::PushFont(title_font);
+        ImGui::TextUnformatted("Receiver");
+        ImGui::PopFont();
+        if (!passive_selected) {
+            ImGui::SameLine(0, 16);
+            hint(simulate ? "Practice mode" : "Live mode");
+        }
+        const bool summary_top_right = ImGui::GetWindowPos().x + summary_x >= ImGui::GetItemRectMax().x + 16;
+        if (summary_top_right)
+            ImGui::SameLine();
+        ImGui::SetCursorPosX(std::max(header_left, summary_x));
+        ImGui::TextColored(armed || testing_output ? ImVec4(1.f, .78f, .42f, 1.f)
+                                                    : ImGui::GetStyleColorVec4(ImGuiCol_Text),
+                           "%s", arm_label);
+        if (summary_x >= header_left) {
+            ImGui::SameLine(0, 14);
+            ImGui::TextUnformatted(session_summary.c_str());
+        } else {
+            ImGui::TextWrapped("%s", session_summary.c_str());
+        }
+        const float summary_right_gap = ImGui::GetWindowPos().x + header_right - ImGui::GetItemRectMax().x;
+
         const char* next_step =
             passive_selected ? "Open Setup to see the incoming video."
             : !stats.error.empty() ? "Stop the session and check the error below."
@@ -969,27 +999,7 @@ int run_gui(const std::string& options) {
                 ImGui::EndDisabled();
             }
         }
-        if (!passive_selected && ImGui::BeginTable("Session status", 3, ImGuiTableFlags_SizingStretchSame)) {
-            const char* output = settings.mouse_backend == 1   ? "Windows mouse"
-                                 : settings.mouse_backend == 2 ? "MAKCU"
-                                 : simulate                    ? "Simulated mouse"
-                                                               : "Raspberry Pi";
-            const char* connection = !stats.running ? "" : stats.pi_ready ? " - connected" : " - waiting";
-            const char* assist = output_operation                          ? "Operation in progress"
-                                 : !stats.running || !stats.armed          ? "Off"
-                                 : stats.active && stats.reacquiring_target ? "Paused for target"
-                                 : !stats.active                           ? "Enabled, waiting"
-                                                                           : "Active";
-            ImGui::TableNextColumn();
-            ImGui::TextDisabled("Video");
-            ImGui::TextUnformatted(advanced_video);
-            ImGui::TableNextColumn();
-            ImGui::TextDisabled("Mouse output");
-            ImGui::TextWrapped("%s%s", output, connection);
-            ImGui::TableNextColumn();
-            ImGui::TextDisabled("Mouse assist");
-            ImGui::TextUnformatted(assist);
-            ImGui::EndTable();
+        if (!passive_selected) {
             ImGui::TextWrapped("%s", next_step);
         } else if (passive_selected && page != Page::connections) {
             ImGui::Text("Video  %s", receiver::video_state_label(video_state));
@@ -3031,6 +3041,10 @@ int run_gui(const std::string& options) {
                                                     {"label", item.label},
                                                     {"visible", visible},
                                                     {"armed", result.armed},
+                                                    {"header_arm", arm_label},
+                                                    {"header_summary", session_summary},
+                                                    {"header_top_right", summary_top_right},
+                                                    {"header_right_gap", summary_right_gap},
                                                     {"preferred_class", settings.class_preference.class_id},
                                                     {"preference_type", settings.class_preference.mode},
                                                     {"color_mode", settings.color.mode},
