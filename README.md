@@ -18,7 +18,7 @@ session with your own model, follow [Getting started](docs/GETTING_STARTED.md).
 
 ## Build the Linux interface
 
-On Debian or Ubuntu, install `build-essential cmake ninja-build libsdl2-dev libgl-dev`.
+On Debian or Ubuntu, install `build-essential cmake ninja-build libsdl2-dev libgl-dev libssl-dev`.
 Then run:
 
 ```bash

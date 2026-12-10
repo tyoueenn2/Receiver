@@ -66,6 +66,25 @@ Settings Preferences::connect_pi(const Settings& settings, const std::string& ip
     setup_ = std::move(next.setup_);
     return result;
 }
+Settings Preferences::connect_makcu(const Settings& settings, const std::string& port) {
+    if (port.find_first_not_of(" \t\r\n") == std::string::npos)
+        throw std::invalid_argument("Enter the MAKCU serial port.");
+    auto next = *this;
+    next.setup_ = read_setup(setup_path());
+    next.setup_["makcu_port"] = port;
+    auto connected = settings;
+    if (connected.mouse_backend != 2) {
+        connected.mouse_backend = 2;
+        connected.activation_button = 2;
+        connected.secondary_button = 0;
+        connected.tracking.fov_button = 1;
+        connected.direction.enabled = false;
+    }
+    auto result = next.apply_setup(connected);
+    write_json_atomic(next.setup_, setup_path());
+    setup_ = std::move(next.setup_);
+    return result;
+}
 Settings Preferences::connect_sender(const Settings& settings, const std::string& ip) {
     address(ip, 0);
     auto next = *this;

@@ -267,6 +267,14 @@ void setup_workflows(const std::filesystem::path& root) {
     CHECK(read_json_file(migrated.setup_path()) == setup);
     rejects([&] { migrated.connect_sender(latest, "192.168.1.999"); });
     CHECK(read_json_file(migrated.setup_path()) == setup);
+    const auto makcu = migrated.connect_makcu(from_gui, "COM7");
+    CHECK(makcu.mouse_backend == 2 && makcu.makcu_port == "COM7");
+    CHECK(makcu.sender_ip == from_gui.sender_ip && makcu.pi_port == 12501);
+    CHECK(makcu.omni_device == "cuda:0" && makcu.model == latest.model);
+    setup["makcu_port"] = "COM7";
+    CHECK(read_json_file(migrated.setup_path()) == setup);
+    rejects([&] { migrated.connect_makcu(latest, " "); });
+    CHECK(read_json_file(migrated.setup_path()) == setup);
     setup["pi_port"] = 12500;
     write_json_atomic(setup, migrated.setup_path());
     migrated.reload_setup(latest);

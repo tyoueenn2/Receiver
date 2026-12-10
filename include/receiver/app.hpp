@@ -74,6 +74,8 @@ class App {
     Settings settings_;
     Stats stats_;
     std::atomic<bool> stop_{true};
+    std::atomic<int64_t> shortcut_arm_until_{0};
+    bool arm_locked(bool enabled, int64_t shortcut_arm_until);
     std::atomic<int64_t> sender_seen_{0};
     std::thread receive_thread_, inference_thread_, pi_thread_;
     std::shared_ptr<const Frame> latest_;
@@ -123,7 +125,9 @@ class App {
     }
     void start(const Settings& settings, bool simulated = false, bool calibration_only = false);
     void stop();
-    void arm(bool enabled);
+    bool arm(bool enabled, int64_t shortcut_arm_until = 0);
+    void renew_shortcut_arm(int64_t deadline);
+    void end_shortcut_arm();
     void configure(const Settings& settings, bool reload_model = false);
     Settings settings() const;
     void benchmark(PerformanceGoal goal);

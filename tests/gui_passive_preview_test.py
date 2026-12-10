@@ -98,6 +98,8 @@ def run(executable, compact=False):
             assert state[flag], state
         assert state["page"] == "connections" and not state["passive_error"] and not state["gui_error"], state
         assert state["passive_complete_frames"] == 1, state
+        assert state["guided_step"] == 0 and state["guided_video_checked"], state
+        assert state["guided_blocker"] == "Choose a model file before going live.", state
         assert state["passive_wide_layout"] == (not compact), state
         if wrong_ip_supported:
             assert state["passive_sender_mismatch"], state
