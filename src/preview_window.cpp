@@ -176,12 +176,12 @@ void PreviewWindow::render(const PreviewImage& image, const Preview& picture, co
     ImGui::Begin("Preview image", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
-    ImGui::TextUnformatted(stats.status.c_str());
+    ImGui::TextUnformatted(picture.frame ? stats.status.c_str()
+                          : stats.running ? "Waiting for video"
+                                          : "Start a session");
     if (picture.frame && draw_preview_image(image, picture, settings, stats, names, simulated,
                                             ImGui::GetContentRegionAvail(), 128))
         ++rendered_frames_;
-    else
-        ImGui::TextWrapped("Waiting for video. Start a session to see the preview.");
     ImGui::End();
     ImGui::Render();
     const float clear[] = {.035f, .05f, .075f, 1};

@@ -3,6 +3,7 @@
 Receiver groups settings under **Session**, **Controls**, and **Tools**. Use
 **Search settings** to open a matching page. Press **Q** or **E** to cycle
 through pages while Receiver has focus and you are outside a text field.
+Hover over a control for help with its behavior or why it is disabled.
 
 ## Mouse control
 
