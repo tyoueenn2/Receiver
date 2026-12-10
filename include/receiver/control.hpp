@@ -105,6 +105,7 @@ struct FlickSettings {
     int settle_ms = 2, press_ms = 10, return_delay_ms = 0;
     bool verified_target = false;
     int step_px = 0; // Zero uses automatic spacing.
+    bool require_button = true;
     bool operator==(const FlickSettings&) const = default;
 };
 struct VisualSettings {

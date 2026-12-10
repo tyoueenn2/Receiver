@@ -97,8 +97,8 @@ constexpr PageInfo settings_pages[] = {
      "kalman lead offset crosshair"},
     {Page::activation, "activation", "When it runs", "Controls",
      "Choose when mouse control runs and when it should pause.",
-     "activation aim mode aim assist tracking flick aim keybind primary secondary button constant tracking continuous cursor frame age "
-     "stop safety maximum"},
+     "activation aim mode aim assist tracking flick aim automatic flick keybind primary secondary button "
+     "constant tracking continuous cursor frame age stop safety maximum"},
     {Page::movement, "movement", "Movement", "Controls",
      "Adjust sensitivity, smoothing, and the path of each mouse correction.",
      "mouse control motion humanization abcurves minimum jerk planning horizon ema gain speed deadzone curve "
@@ -1929,6 +1929,11 @@ int run_gui(const std::string& options) {
         const auto discrete_aim_settings = [&](bool silent) {
             auto& flick = settings.flick;
             ImGui::BeginDisabled(calibration_status.running || calibration_status.operation_active);
+            if (!silent) {
+                changed |= ImGui::Checkbox("Require activation button", &flick.require_button);
+                hover_help("Clear to flick on target detection. Re-enable mouse control after changing this setting.");
+            }
+            ImGui::BeginDisabled(!silent && !flick.require_button);
             const int first_button = silent ? 2 : 1;
             int button = flick.button - first_button;
             if (combo("Activation button", &button, mouse_buttons + (first_button - 1),
@@ -1936,6 +1941,7 @@ int run_gui(const std::string& options) {
                 flick.button = button + first_button;
                 changed = true;
             }
+            ImGui::EndDisabled();
             changed |= slider_int("Movement duration", &flick.duration_ms, 0, 200, "%d ms");
             if (number_input("Flick step size (px)", &flick.step_px, 1, 10)) {
                 flick.step_px = std::clamp(flick.step_px, 0, receiver::FlickSettings::max_step_px);
@@ -1976,7 +1982,7 @@ int run_gui(const std::string& options) {
                     go_to(Page::silent_aim);
             }
             hover_help(settings.mouse_backend != 0 ? "Flick Aim and Silent Aim require Pi output."
-                                                   : "Flick Aim moves to a target when you tap its button.");
+                                                   : "Flick Aim moves to a target with optional button activation.");
             ImGui::EndDisabled();
             const bool flick_mode = settings.flick.mode != receiver::AimMode::tracking;
             if (settings.flick.mode == receiver::AimMode::silent) {

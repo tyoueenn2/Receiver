@@ -67,7 +67,7 @@ def run(executable, root):
         result = control.request('arm', enabled=True)
         assert result['ok'], result
         flick = result['stats']['settings']['flick']
-        if flick['mode'] and not pi.physical:
+        if flick['mode'] and (flick['mode'] == 2 or flick['require_button']) and not pi.physical:
             # A new arm requires telemetry with the activation button released.
             # A different button transition proves that post-arm telemetry was
             # accepted even if a new detection arrives before the next Pi report.
@@ -90,7 +90,8 @@ def run(executable, root):
                      'Training worker and peers did not become ready')
         tracking_fps = throughput()
         pi.transactions.flick_supported = False
-        configure(flick=dict(mode=1, duration_ms=12, cooldown_ms=300))
+        manual = configure(flick=dict(mode=1, duration_ms=12, cooldown_ms=300))
+        assert manual['settings']['flick']['require_button'] is True
         arm()
         tap()
         assert not pi.transactions.requests and not state()['flick_supported']
@@ -123,12 +124,13 @@ def run(executable, root):
         assert len(pi.transactions.requests) == 1
         first_flick_ms = (sent['at'] - released) / 1e6
 
-        configure(flick=dict(mode=2, duration_ms=12, cooldown_ms=0))
+        configure(flick=dict(mode=2, duration_ms=12, cooldown_ms=0, require_button=False))
         assert not state()['armed']
         tap()
         assert len(pi.transactions.requests) == 1
         arm()
         time.sleep(.32)
+        assert len(pi.transactions.requests) == 1
         pi.transactions.drop_flick_executes = 1
         silent_latency = []
         for _ in range(8):
@@ -200,7 +202,7 @@ def run(executable, root):
 
         command = recovered['move_command']
         pi.transactions.pixel_steps_supported = False
-        configure(flick=dict(mode=1, step_px=7))
+        configure(flick=dict(mode=1, step_px=7, require_button=True))
         arm()
         tap()
         assert not state()['flick_steps_supported'] and state()['move_command'] == command
@@ -227,6 +229,20 @@ def run(executable, root):
         assert pi.transactions.clicks[-1] == (command, (position[0] + 7, position[1] + 4))
         assert stepped['move_residual'] == [0, 0] and pi.transactions.position == position
         assert len(pi.transactions.clicks) == 11
+
+        configure(flick=dict(mode=1, require_button=False, step_px=0, cooldown_ms=700))
+        wait_for_detection()
+        assert not state()['armed'] and state()['move_command'] == command
+        configure(confidence=.99)
+        arm()
+        assert pi.physical == 0 and state()['move_command'] == command
+        assert configure(confidence=.45)['armed']
+        automatic = completed(command)
+        sent = pi.transactions.requests[-1]
+        assert (sent['dx'], sent['dy'], sent['button']) == (7, 4, 0), sent
+        assert automatic['move_residual'] == [7, 4] and len(pi.transactions.clicks) == 11
+        wait_for_detection()
+        assert state()['move_command'] == automatic['move_command']
 
         configure(flick=dict(mode=0), return_action=dict(enabled=False), trigger=dict(enabled=False))
         arm()

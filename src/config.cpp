@@ -25,7 +25,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ReturnActionSettings, enabled, v
                                                 settle_ms, press_ms, return_delay_ms)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(FlickSettings, mode, button, duration_ms, max_counts,
                                                 cooldown_ms, settle_ms, press_ms, return_delay_ms,
-                                                verified_target, step_px)
+                                                verified_target, step_px, require_button)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ColorSettings, mode, min_h, max_h, min_s, max_s, min_v, max_v,
                                                 offset_x, offset_y, preview)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ClassPreferenceSettings, class_id, class_name, mode,

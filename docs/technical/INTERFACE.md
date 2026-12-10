@@ -19,6 +19,8 @@ and aim off. Look in **Diagnostics** for performance numbers and counters.
   between frames. Assistance pauses for up to 80 ms while looking for a fresh
   match after a missed detection.
 - **When it runs** selects Aim assist or Flick Aim and sets activation buttons.
+  In Flick Aim, clear **Require activation button** and re-enable mouse control
+  to flick automatically on eligible detections. The configured cooldown still applies.
 - **Movement** contains sensitivity, smoothing, and calibration.
 - **Triggerbot** sets automatic clicks when a target lines up with the crosshair.
 - **Silent Aim** configures the tap-to-aim, click, and return mode. Search also
