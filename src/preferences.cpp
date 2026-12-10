@@ -34,15 +34,77 @@ nlohmann::json read_setup(const std::filesystem::path& path) {
         throw std::runtime_error("Cannot load " + path.string() + ": " + e.what());
     }
 }
+bool valid_preset_name(const std::string& name) {
+    return !name.empty() && name.size() <= 64 && name.front() != ' ' && name.back() != ' ' &&
+        std::none_of(name.begin(), name.end(), [](unsigned char c) { return c < 32 || c == 127 || c == '#'; });
+}
+void write_presets(const std::filesystem::path& path, const std::vector<SessionPreset>& presets) {
+    auto values = nlohmann::json::array();
+    for (const auto& p : presets)
+        values.push_back({{"name", p.name}, {"practice", p.practice}, {"settings", settings_json(p.settings)}});
+    std::filesystem::create_directories(path.parent_path());
+    write_json_atomic({{"version", 1}, {"presets", std::move(values)}}, path);
+}
 } // namespace
 Settings Preferences::apply_setup(const Settings& settings) const {
     auto value = settings_json(settings);
-    value.update(setup_);
+    value.update(session_setup_ ? *session_setup_ : setup_);
     return settings_from_json(value);
+}
+void Preferences::use_session_setup(const Settings& settings) {
+    validate(settings);
+    session_setup_ = setup_values(settings);
+}
+std::vector<SessionPreset> Preferences::session_presets() const {
+    const auto path = root_ / "session-presets.json";
+    if (!std::filesystem::exists(path))
+        return {};
+    const auto json = read_json_file(path);
+    const auto& values = json.at("presets");
+    if (json.value("version", 0) != 1 || !values.is_array() || values.size() > 24)
+        throw std::runtime_error("Invalid session preset list");
+    std::vector<SessionPreset> result;
+    for (const auto& value : values) {
+        const auto name = value.at("name").get<std::string>();
+        if (!valid_preset_name(name) ||
+            std::any_of(result.begin(), result.end(), [&](const auto& p) { return p.name == name; }))
+            throw std::runtime_error("Invalid or duplicate session preset name");
+        auto settings = settings_from_json(value.at("settings"));
+        settings.collection.enabled = false;
+        result.push_back({name, std::move(settings), value.at("practice").get<bool>()});
+    }
+    return result;
+}
+void Preferences::save_session_preset(const SessionPreset& preset, bool replace) const {
+    if (!valid_preset_name(preset.name))
+        throw std::runtime_error("Enter a short preset name without leading spaces or # characters");
+    auto saved = preset;
+    auto& settings = saved.settings;
+    if (!settings.model.empty())
+        settings.model = std::filesystem::absolute(settings.model).lexically_normal().string();
+    settings.collection.enabled = false;
+    validate(settings);
+    auto list = session_presets();
+    const auto old = std::find_if(list.begin(), list.end(), [&](const auto& p) { return p.name == saved.name; });
+    if (old != list.end()) {
+        if (!replace)
+            throw std::runtime_error("A preset with that name already exists");
+        *old = std::move(saved);
+    } else {
+        if (list.size() >= 24)
+            throw std::runtime_error("Remove a preset before saving another");
+        list.push_back(std::move(saved));
+    }
+    write_presets(root_ / "session-presets.json", list);
+}
+void Preferences::remove_session_preset(const std::string& name) const {
+    auto list = session_presets();
+    if (std::erase_if(list, [&](const auto& p) { return p.name == name; }))
+        write_presets(root_ / "session-presets.json", list);
 }
 Settings Preferences::load_profile(const std::string& path) const {
     auto value = read_json_file(path);
-    value.update(setup_);
+    value.update(session_setup_ ? *session_setup_ : setup_);
     return settings_from_json(value);
 }
 Settings Preferences::reload_setup(const Settings& settings) {
@@ -61,6 +123,25 @@ Settings Preferences::connect_pi(const Settings& settings, const std::string& ip
     next.setup_["pi_port"] = port;
     auto connected = settings;
     connected.mouse_backend = 0;
+    auto result = next.apply_setup(connected);
+    write_json_atomic(next.setup_, setup_path());
+    setup_ = std::move(next.setup_);
+    return result;
+}
+Settings Preferences::connect_makcu(const Settings& settings, const std::string& port) {
+    if (port.find_first_not_of(" \t\r\n") == std::string::npos)
+        throw std::invalid_argument("Enter the MAKCU serial port.");
+    auto next = *this;
+    next.setup_ = read_setup(setup_path());
+    next.setup_["makcu_port"] = port;
+    auto connected = settings;
+    if (connected.mouse_backend != 2) {
+        connected.mouse_backend = 2;
+        connected.activation_button = 2;
+        connected.secondary_button = 0;
+        connected.tracking.fov_button = 1;
+        connected.direction.enabled = false;
+    }
     auto result = next.apply_setup(connected);
     write_json_atomic(next.setup_, setup_path());
     setup_ = std::move(next.setup_);
@@ -98,6 +179,7 @@ void Preferences::add_directory(const std::filesystem::path& directory, bool mod
 }
 void Preferences::load() {
     auto next = *this;
+    next.session_setup_.reset();
     next.setup_ = nlohmann::json::object();
     auto path = root_ / "preferences.json";
     const bool has_preferences = std::filesystem::exists(path);
@@ -143,7 +225,9 @@ void Preferences::load() {
 }
 void Preferences::save(const Settings& settings, const std::string& profile_path,
                        const std::vector<std::string>& names) {
-    auto s = apply_setup(settings);
+    auto value = settings_json(settings);
+    value.update(setup_);
+    auto s = settings_from_json(value);
     reconcile_classes(s, names);
     validate(s);
     auto next = *this;

@@ -14,6 +14,7 @@ in `licenses/`.
 | [Using the interface](technical/INTERFACE.md) | Keyboard shortcuts, preview, profiles and frame collection |
 | [Connect devices](technical/SETUP.md) | Sender, network and Raspberry Pi setup |
 | [Machine setup file](technical/MACHINE_SETUP.md) | One-time network, serial port and Python runtime settings |
+| [Sender keyboard shortcuts](technical/REMOTE_SHORTCUTS.md) | Pair a Sender and test shortcuts on another PC |
 | [LAN discovery](technical/DISCOVERY.md) | Find a Pi proxy or let FrameSender find Receiver |
 | [Local desktop capture](technical/LOCAL_CAPTURE.md) | Windows display selection, center crops and capture behavior |
 | [MAKCU mouse connection](technical/MAKCU.md) | USB serial setup, physical activation and hardware-free tests |
