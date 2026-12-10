@@ -93,6 +93,9 @@ def main():
             assert Path('gui-smoke.bmp').stat().st_size>10000
             state=json.loads(Path('gui-smoke-state.json').read_text())
             assert not state['armed'], 'Browsing settings must keep assistance disarmed'
+            assert state['header_arm'] == 'Disarmed', state
+            assert state['header_summary'] == 'Video: Sender (LAN)  |  Mouse: Simulated mouse  |  Aim: Tracking', state
+            assert state['header_top_right'] and abs(state['header_right_gap']) < 2, state
             assert state['navigation_overflow'] < 1, 'Every category must fit in the sidebar: '+str(state)
             assert state['label'] == labels[state['page']], state
             if preference in ('only','hybrid'):

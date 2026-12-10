@@ -98,7 +98,12 @@ def run(executable, compact=False):
             assert state[flag], state
         assert state["page"] == "connections" and not state["passive_error"] and not state["gui_error"], state
         assert state["passive_complete_frames"] == 1, state
+        assert state["guided_step"] == 0 and state["guided_video_checked"], state
+        assert state["guided_blocker"] == "Choose a model file before going live.", state
         assert state["passive_wide_layout"] == (not compact), state
+        assert state["header_arm"] == "Disarmed", state
+        assert state["header_summary"] == "Video: Sender (LAN)  |  Mouse: Off  |  Aim: Off", state
+        assert state["header_top_right"] and abs(state["header_right_gap"]) < 2, state
         if wrong_ip_supported:
             assert state["passive_sender_mismatch"], state
         assert not any(state[k] for k in ("active_app_running", "active_app_inferred", "active_app_sent")), state

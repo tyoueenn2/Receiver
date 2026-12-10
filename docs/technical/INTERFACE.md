@@ -10,8 +10,9 @@ An advanced session starts with mouse control disabled. Use **Enable mouse
 control** to allow output. Select **Disable mouse control** or press **Delete**
 while Receiver has focus to stop it.
 
-The status row beside these controls shows whether video is arriving, which
-mouse output is selected, and whether assistance is off, waiting, or active.
+The top-right summary shows whether assistance is armed, the video source,
+the mouse output, and the aim method. Preview-only setup keeps mouse output
+and aim off. Look in **Diagnostics** for performance numbers and counters.
 
 - **Targets → Target tracking → Keep current target** follows the same object
   between frames. Assistance pauses for up to 80 ms while looking for a fresh

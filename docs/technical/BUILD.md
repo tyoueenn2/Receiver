@@ -6,7 +6,7 @@ Build from a source checkout and run commands from the repository root.
 
 Install CMake 3.24+, Git and Python 3.12+. Windows also needs Visual Studio 2022
 with the Desktop development with C++ workload and a Windows SDK. Linux needs a
-C++20 compiler and Ninja. These presets support simulation and native `.pt`
+C++20 compiler, Ninja and OpenSSL development files (`libssl-dev` on Debian/Ubuntu). These presets support simulation and native `.pt`
 models when their [Python model runtime](YOLO_OMNI.md) is installed.
 
 ### Windows
@@ -38,7 +38,7 @@ Install the SDL2 and OpenGL development packages in addition to the command-line
 build dependencies. On Debian/Ubuntu:
 
 ```bash
-sudo apt-get install build-essential cmake ninja-build libsdl2-dev libgl-dev
+sudo apt-get install build-essential cmake ninja-build libsdl2-dev libgl-dev libssl-dev
 cmake --preset linux-gui -DRECEIVER_INTEGRATION_TESTS=ON
 cmake --build --preset linux-gui
 ./build/linux-gui/receiver

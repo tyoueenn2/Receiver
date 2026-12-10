@@ -1,6 +1,9 @@
 #include "receiver/video_preview.hpp"
+#include "receiver/capture.hpp"
 #include <algorithm>
+#include <chrono>
 #include <stdexcept>
+#include <utility>
 
 namespace receiver {
 VideoState VideoSnapshot::state(int64_t now) const noexcept {
@@ -30,15 +33,39 @@ void VideoPreview::start_udp(const std::string& bind_ip, int port, const std::st
         throw std::invalid_argument("Choose a nonzero UDP video port.");
     (void)address(bind_ip, port);
     const auto allowed = address(sender_ip, 0);
+    start_reader([this, bind_ip, port, allowed] { receive_udp(bind_ip, port, allowed); });
+}
+
+void VideoPreview::start_local(int display) {
+    stop();
+    if (!local_capture_supported())
+        throw std::invalid_argument("Local desktop capture is available on Windows only.");
+    start_reader([this, display] {
+        LocalCapture capture(display);
+        while (!stop_) {
+            const auto next_preview_frame = std::chrono::steady_clock::now() + std::chrono::milliseconds(33);
+            if (auto frame = capture.next(320)) {
+                {
+                    std::lock_guard lock(mutex_);
+                    snapshot_.frame = std::move(frame);
+                    ++snapshot_.completed;
+                }
+                std::this_thread::sleep_until(next_preview_frame);
+            }
+        }
+    });
+}
+
+void VideoPreview::start_reader(std::function<void()> read) {
     {
         std::lock_guard lock(mutex_);
         snapshot_.running = true;
         stop_ = false;
     }
     try {
-        reader_ = std::thread([this, bind_ip, port, allowed] {
+        reader_ = std::thread([this, read = std::move(read)] {
             try {
-                receive_udp(bind_ip, port, allowed);
+                read();
             } catch (const std::exception& e) {
                 std::lock_guard lock(mutex_);
                 snapshot_.running = false;

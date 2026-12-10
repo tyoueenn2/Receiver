@@ -1,6 +1,7 @@
 #pragma once
 #include "network.hpp"
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <thread>
 
@@ -28,6 +29,7 @@ class VideoPreview {
     std::atomic<bool> stop_{true};
     std::thread reader_;
     VideoSnapshot snapshot_;
+    void start_reader(std::function<void()> read);
     void receive_udp(const std::string& bind_ip, int port, Address allowed);
 
   public:
@@ -37,6 +39,7 @@ class VideoPreview {
     ~VideoPreview() { stop(); }
     // Start/stop are called by the same owner (the GUI thread).
     void start_udp(const std::string& bind_ip, int port, const std::string& sender_ip);
+    void start_local(int display);
     void stop();
     VideoSnapshot snapshot() const;
 };

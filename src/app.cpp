@@ -146,6 +146,7 @@ void App::stop() {
         if (had_threads && stats_.error.empty())
             injected_.release_all(ReleaseReason::shutdown, true);
         stop_ = true;
+        shortcut_arm_until_ = 0;
         stats_.armed = stats_.active = false;
         ++epoch_;
         result_.reset();
@@ -182,29 +183,50 @@ void App::stop() {
     (void)had_threads;
 #endif
 }
-void App::arm(bool enabled) {
-    {
-        std::lock_guard lock(mutex_);
-        if (enabled && (calibration_only_ || calibration_state_.running))
-            throw std::runtime_error("Finish calibration and start a normal session before arming");
-        if (enabled && move_request_ && !move_protocol::terminal(move_result_.status))
-            throw std::runtime_error("Wait for the current move to finish before arming");
-        if (!enabled) {
-            calibration_cancel_ = true;
-            cancel_move_locked();
-        }
-        if (enabled) {
-            action_latched_ = false;
-            stats_.flick_status.clear();
-        }
-        stats_.armed = enabled && !stop_ && stats_.error.empty() && !stats_.benchmarking && !pending_model_;
-        ++epoch_;
-        result_.reset();
-        stats_.active = false;
-        if (!enabled)
-            injected_.release_all(ReleaseReason::disarm, true);
+bool App::arm_locked(bool enabled, int64_t shortcut_arm_until) {
+    if (enabled && (calibration_only_ || calibration_state_.running))
+        throw std::runtime_error("Finish calibration and start a normal session before arming");
+    if (enabled && move_request_ && !move_protocol::terminal(move_result_.status))
+        throw std::runtime_error("Wait for the current move to finish before arming");
+    if (!enabled) {
+        calibration_cancel_ = true;
+        cancel_move_locked();
     }
+    if (enabled) {
+        action_latched_ = false;
+        stats_.flick_status.clear();
+    }
+    stats_.armed = enabled && !stop_ && stats_.error.empty() && !stats_.benchmarking && !pending_model_;
+    shortcut_arm_until_ = stats_.armed ? shortcut_arm_until : 0;
+    ++epoch_;
+    result_.reset();
+    stats_.active = false;
+    if (!enabled)
+        injected_.release_all(ReleaseReason::disarm, true);
+    return stats_.armed;
+}
+bool App::arm(bool enabled, int64_t shortcut_arm_until) {
+    std::lock_guard lock(mutex_);
+    if (enabled && shortcut_arm_until && shortcut_arm_until <= now_ns())
+        return false;
+    const bool armed = arm_locked(enabled, shortcut_arm_until);
     control_wake_.notify();
+    return armed;
+}
+void App::renew_shortcut_arm(int64_t deadline) {
+    std::lock_guard lock(mutex_);
+    const auto previous = shortcut_arm_until_.load();
+    if (stats_.armed && previous && now_ns() < previous && previous < deadline)
+        shortcut_arm_until_ = deadline;
+}
+void App::end_shortcut_arm() {
+    std::lock_guard lock(mutex_);
+    if (shortcut_arm_until_ && stats_.armed) {
+        arm_locked(false, 0);
+        control_wake_.notify();
+    } else {
+        shortcut_arm_until_ = 0;
+    }
 }
 void App::configure(const Settings& s, bool reload_model) {
     validate(s);
@@ -1066,6 +1088,16 @@ void App::pi_loop() {
         control_wake_.wait(pi_udp ? &socket : nullptr, bool(local_mouse),
                            shutdown_deadline ? 0 : history_due);
         auto now = now_ns();
+        if (const auto deadline = shortcut_arm_until_.load(); deadline && now >= deadline) {
+            std::lock_guard lock(mutex_);
+            const auto current = shortcut_arm_until_.load();
+            if (current && now >= current) {
+                if (stats_.armed)
+                    arm_locked(false, 0);
+                else
+                    shortcut_arm_until_ = 0;
+            }
+        }
 #ifdef _WIN32
         if (GetAsyncKeyState(VK_DELETE) & 0x8000)
             arm(false);
