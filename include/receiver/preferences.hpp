@@ -37,6 +37,8 @@ class Preferences {
     void use_session_setup(const Settings& settings);
     void clear_session_setup() { session_setup_.reset(); }
     std::vector<SessionPreset> session_presets() const;
+    std::optional<SessionPreset> last_session() const;
+    void save_last_session(const SessionPreset& session) const;
     void save_session_preset(const SessionPreset& preset, bool replace = false) const;
     void remove_session_preset(const std::string& name) const;
     Settings reload_setup(const Settings& settings);

@@ -143,7 +143,8 @@ bool PreviewWindow::update_options(const InterfaceSettings& settings) {
     return true;
 }
 void PreviewWindow::render(const PreviewImage& image, const Preview& picture, const Settings& settings,
-                           const AppStatus& stats, const std::vector<std::string>& names, bool simulated) {
+                           const AppStatus& stats, const std::vector<std::string>& names, bool simulated,
+                           const char* caption) {
     drawn_ = false;
     if (!window_ || IsIconic(window_))
         return;
@@ -176,7 +177,9 @@ void PreviewWindow::render(const PreviewImage& image, const Preview& picture, co
     ImGui::Begin("Preview image", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
-    ImGui::TextUnformatted(picture.frame ? stats.status.c_str()
+    ImGui::TextUnformatted(caption       ? caption
+                          : stats.model_loading ? "Loading model..."
+                          : picture.frame ? stats.status.c_str()
                           : stats.running ? "Waiting for video"
                                           : "Start a session");
     if (picture.frame && draw_preview_image(image, picture, settings, stats, names, simulated,

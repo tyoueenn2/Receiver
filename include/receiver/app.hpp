@@ -20,6 +20,7 @@ struct Samples {
         values[count++ % values.size()] = v;
     }
     double percentile(double p) const;
+    double percentile_since(uint64_t since, double p) const;
     std::array<double, 3> percentiles() const;
 };
 struct AppStatus {
@@ -44,6 +45,7 @@ struct AppStatus {
     uint64_t model_revision = 0;
     std::string model_message, model_error;
     BenchmarkReport benchmark;
+    StreamReport stream_report;
     std::string frame_memory = "heap";
     uint64_t detection_frames = 0;
     int64_t first_detection_ns = 0, last_detection_ns = 0;
@@ -113,6 +115,14 @@ class App {
     std::optional<Settings> pending_model_;
     std::optional<PerformanceGoal> pending_benchmark_;
     std::atomic<bool> benchmark_cancel_{false};
+    struct StreamTest {
+        std::vector<int> caps;
+        int64_t requested_at = 0, acknowledged_at = 0, sample_started = 0;
+        uint64_t completed = 0, expired = 0, detections = 0, age_samples = 0;
+    };
+    std::optional<StreamTest> stream_test_;
+    void measure_stream_locked(int64_t now, bool sender_alive, int acknowledged_cap, int64_t acknowledged_at);
+    void finish_stream_test_locked(std::string message);
     void receive_loop();
     void inference_loop();
     void pi_loop();
@@ -131,6 +141,7 @@ class App {
     void configure(const Settings& settings, bool reload_model = false);
     Settings settings() const;
     void benchmark(PerformanceGoal goal);
+    void tune_live_stream();
     void cancel_benchmark();
     void start_calibration(const Settings& settings, int context, bool verify = false);
     void cancel_calibration();

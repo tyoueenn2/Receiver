@@ -137,6 +137,7 @@ struct Settings {
     std::vector<int> classes;
     std::vector<std::string> selected_class_names;
     int inference_fps = 0; // 0: process every available fresh frame.
+    int sender_fps = 0;    // 0: use FrameSender's own cap.
     bool tensorrt_pipeline = false; // Overlap GPU and CPU stages for the UDP frame source.
     bool auto_size = true;
     bool highest_confidence = false, persistence = false, preview = false;

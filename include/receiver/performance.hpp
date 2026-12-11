@@ -1,5 +1,6 @@
 #pragma once
 #include "backend.hpp"
+#include <optional>
 namespace receiver {
 enum class PerformanceGoal { fastest, balanced, efficient };
 struct BenchmarkSample {
@@ -11,6 +12,18 @@ struct BenchmarkSample {
 struct BenchmarkReport {
     std::vector<BenchmarkSample> samples;
     int recommended_size = 0, recommended_fps = 0;
+};
+struct StreamSample {
+    int cap = 0;
+    double video_fps = 0, detection_fps = 0;
+    std::optional<double> p95_ms;
+    uint64_t expired = 0;
+};
+struct StreamReport {
+    bool running = false;
+    std::vector<StreamSample> samples;
+    std::optional<int> recommended_cap;
+    std::string message;
 };
 struct BenchmarkOptions {
     int warmup_ms = 500, sample_ms = 1500;

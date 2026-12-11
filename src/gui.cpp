@@ -457,6 +457,7 @@ int run_gui(const std::string& options) {
     };
     std::optional<PresetSession> preset_session;
     std::vector<receiver::SessionPreset> presets;
+    std::optional<receiver::SessionPreset> last_session;
     std::string preset_name;
     bool setup_ready = smoke || demo;
     bool preferences_dirty = false;
@@ -482,6 +483,11 @@ int run_gui(const std::string& options) {
             presets = preferences.session_presets();
         } catch (const std::exception& e) {
             notice = std::string("Session presets could not be loaded: ") + e.what();
+        }
+        try {
+            last_session = preferences.last_session();
+        } catch (const std::exception& e) {
+            notice = std::string("Last session could not be loaded: ") + e.what();
         }
     }
     std::unique_ptr<receiver::DiscoveryBeacon> discovery_beacon;
@@ -602,8 +608,13 @@ int run_gui(const std::string& options) {
         return true;
     };
     std::future<void> operation;
-    auto start_session = [&](bool use_simulation) {
+    std::shared_ptr<const receiver::Frame> loading_frame;
+    bool remember_session = false;
+    int64_t last_session_saved = 0;
+    auto start_session = [&](bool use_simulation, std::shared_ptr<const receiver::Frame> frame = {}) {
         const auto cfg = session_settings(settings);
+        loading_frame = std::move(frame);
+        remember_session = !use_simulation && !smoke && !demo;
         names = use_simulation ? std::vector<std::string>{"Example object"} : std::vector<std::string>{};
         model_revision = 0;
         operation = std::async(std::launch::async,
@@ -646,6 +657,8 @@ int run_gui(const std::string& options) {
             }
             receiver::validate(cfg);
             cfg.collection.enabled = false;
+            auto held_frame = running_preview_source == preview_source(cfg) ? video_preview.snapshot().frame
+                                                                            : nullptr;
             video_preview.stop();
             inline_texture.clear();
             running_preview_source.reset();
@@ -659,11 +672,42 @@ int run_gui(const std::string& options) {
             refresh_setup_drafts();
             go_to(Page::connections);
             // App::start creates a fresh, disarmed session; never carry the preceding armed state.
-            start_session(simulate);
+            start_session(simulate, std::move(held_frame));
             notice.clear();
             error.clear();
         } catch (const std::exception& e) {
             restore_before_preset();
+            error = e.what();
+        }
+    };
+    const auto remember_working_session = [&] {
+        receiver::SessionPreset saved{preset_session ? preset_session->name : "", app.settings(), false};
+        preferences.save_last_session(saved);
+        last_session = std::move(saved);
+        last_session_saved = receiver::now_ns();
+        remember_session = false;
+    };
+    const auto save_sender_cap = [&](int cap) {
+        try {
+            auto cfg = app.settings();
+            cfg.sender_fps = cap;
+            app.configure(cfg);
+            settings.sender_fps = cap;
+            mark_preferences();
+            if (preset_session) {
+                const auto found = std::find_if(presets.begin(), presets.end(),
+                    [&](const auto& entry) { return entry.name == preset_session->name; });
+                if (found != presets.end()) {
+                    auto updated = *found;
+                    updated.settings.sender_fps = cap;
+                    preferences.save_session_preset(updated, true);
+                    *found = std::move(updated);
+                }
+            }
+            remember_working_session();
+            notice = cap ? "Sender cap saved for this setup." : "This setup now uses FrameSender's own rate.";
+            error.clear();
+        } catch (const std::exception& e) {
             error = e.what();
         }
     };
@@ -1005,6 +1049,7 @@ int run_gui(const std::string& options) {
         const char* next_step =
             passive_selected ? "Open Setup to see the incoming video."
             : !stats.error.empty() ? "Stop the session and check the error below."
+            : stats.stream_report.running ? "Tuning the live stream..."
             : stats.benchmarking  ? "Running the model benchmark..."
             : stats.model_loading ? "Loading model..."
             : busy()              ? "Updating session..."
@@ -1296,33 +1341,43 @@ int run_gui(const std::string& options) {
             }
         };
         if (rendered_page == Page::connections && !demo && (!smoke || preset_smoke)) {
-            if (!presets.empty() || preset_session)
+            if (last_session || !presets.empty() || preset_session)
                 section("Session presets");
             if (preset_session) {
-                ImGui::TextWrapped("Current preset: %s", preset_session->name.c_str());
+                if (preset_session->name.empty())
+                    ImGui::TextUnformatted("Last session restored");
+                else
+                    ImGui::TextWrapped("Current preset: %s", preset_session->name.c_str());
                 status_note("Stop the session to return to your previous setup.");
-            } else if (!stats.running && !presets.empty()) {
+            } else if (!stats.running && (last_session || !presets.empty())) {
                 status_note("Start with these saved settings. Mouse control stays off.");
                 ImGui::BeginDisabled(!setup_ready || busy() || pi_search.valid() || test_hub.running());
-                const float height = float(std::min<size_t>(presets.size(), 3)) * ImGui::GetFrameHeightWithSpacing();
-                if (ImGui::BeginChild("Saved session choices", ImVec2(0, height))) {
-                    for (size_t i = 0; i < presets.size(); ++i) {
-                        const auto& preset = presets[i];
-                        ImGui::PushID(int(i));
-                        const auto label = "Start " + preset.name;
-                        const bool clicked = ImGui::Button(label.c_str());
-                        if (clicked || (preset_smoke && !preset_smoke_clicked)) {
-                            preset_smoke_clicked = preset_smoke;
-                            launch_preset(preset);
-                            if (preset_session)
-                                changed = false;
-                        }
-                        ImGui::PopID();
-                        if (preset_session)
-                            break;
-                    }
+                if (last_session && ImGui::Button("Resume last session")) {
+                    launch_preset(*last_session);
+                    if (preset_session)
+                        changed = false;
                 }
-                ImGui::EndChild();
+                if (!preset_session && !presets.empty()) {
+                    const float height = float(std::min<size_t>(presets.size(), 3)) * ImGui::GetFrameHeightWithSpacing();
+                    if (ImGui::BeginChild("Saved session choices", ImVec2(0, height))) {
+                        for (size_t i = 0; i < presets.size(); ++i) {
+                            const auto& preset = presets[i];
+                            ImGui::PushID(int(i));
+                            const auto label = "Start " + preset.name;
+                            const bool clicked = ImGui::Button(label.c_str());
+                            if (clicked || (preset_smoke && !preset_smoke_clicked)) {
+                                preset_smoke_clicked = preset_smoke;
+                                launch_preset(preset);
+                                if (preset_session)
+                                    changed = false;
+                            }
+                            ImGui::PopID();
+                            if (preset_session)
+                                break;
+                        }
+                    }
+                    ImGui::EndChild();
+                }
                 ImGui::EndDisabled();
             }
             ImGui::BeginDisabled(!setup_ready || busy() || pi_search.valid() || test_hub.running());
@@ -1531,10 +1586,11 @@ int run_gui(const std::string& options) {
                 }
                 ImGui::BeginDisabled(setup_busy || *guided_blocker);
                 if (ImGui::Button("Start live session (mouse off)")) {
+                    auto held_frame = video.frame;
                     stop_preview();
                     simulate = false;
                     settings.preview = true;
-                    start_session(false);
+                    start_session(false, std::move(held_frame));
                     passive_selected = false;
                 }
                 ImGui::EndDisabled();
@@ -1915,6 +1971,66 @@ int run_gui(const std::string& options) {
                     changed = true;
                 }
                 ImGui::EndDisabled();
+            }
+            if (settings.frame_source == "udp") {
+                section("Live video tuning");
+                const auto& report = stats.stream_report;
+                ImGui::BeginDisabled(benchmark_wait || !stats.synchronized || !stats.last_detection_ns);
+                if (ImGui::Button("Tune this setup")) {
+                    try {
+                        app.tune_live_stream();
+                        error.clear();
+                    } catch (const std::exception& e) {
+                        error = e.what();
+                    }
+                }
+                hover_help("Keep the sender picture moving during the test. Mouse control stays off.");
+                ImGui::EndDisabled();
+                if (!report.message.empty())
+                    status_note(report.message.c_str());
+                if (!report.samples.empty() && ImGui::BeginTable("Live stream results", 5, ImGuiTableFlags_Borders)) {
+                    for (const auto* heading : {"Cap", "Video FPS", "Model FPS", "Capture p95", "Expired"})
+                        ImGui::TableSetupColumn(heading);
+                    ImGui::TableHeadersRow();
+                    for (const auto& sample : report.samples) {
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        if (sample.cap)
+                            ImGui::Text("%d", sample.cap);
+                        else
+                            ImGui::TextUnformatted("Sender");
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%.1f", sample.video_fps);
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%.1f", sample.detection_fps);
+                        ImGui::TableNextColumn();
+                        if (sample.p95_ms)
+                            ImGui::Text("%.2f", *sample.p95_ms);
+                        else
+                            ImGui::TextUnformatted("-");
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%llu", static_cast<unsigned long long>(sample.expired));
+                    }
+                    ImGui::EndTable();
+                }
+                if (report.recommended_cap) {
+                    const int cap = *report.recommended_cap;
+                    if (cap)
+                        ImGui::Text("Suggested Sender cap: %d FPS", cap);
+                    else
+                        ImGui::TextUnformatted("Suggested: use Sender's own rate");
+                    ImGui::BeginDisabled(benchmark_wait != nullptr);
+                    if (ImGui::Button("Apply and save Sender cap"))
+                        save_sender_cap(cap);
+                    ImGui::EndDisabled();
+                }
+                if (settings.sender_fps) {
+                    ImGui::Text("Saved Sender cap: %d FPS", settings.sender_fps);
+                    ImGui::BeginDisabled(benchmark_wait != nullptr);
+                    if (ImGui::Button("Use FrameSender's own rate"))
+                        save_sender_cap(0);
+                    ImGui::EndDisabled();
+                }
             }
             if (columns)
                 ImGui::EndTable();
@@ -3103,6 +3219,20 @@ int run_gui(const std::string& options) {
             if (separate_preview.handle())
                 separate_preview.close();
             texture.clear();
+            loading_frame.reset();
+        }
+        if (!smoke && !demo && !simulate && !busy() && stats.running && !stats.calibration_only &&
+            !stats.model_loading && !stats.benchmarking && stats.model_revision && stats.video_complete_ns &&
+            stats.pi_ready && stats.error.empty() &&
+            (remember_session || (preferences_changed > last_session_saved &&
+                                  current_ns - preferences_changed > 750'000'000))) {
+            try {
+                remember_working_session();
+            } catch (const std::exception& e) {
+                remember_session = false;
+                last_session_saved = receiver::now_ns();
+                error = e.what();
+            }
         }
         if (!smoke && !demo && !preset_session && preferences_dirty && !stats.model_loading && !stats.benchmarking &&
             !app.status().model_loading && !app.status().benchmarking && stats.error.empty() &&
@@ -3125,11 +3255,19 @@ int run_gui(const std::string& options) {
         if (gui.render()) {
             if (separate_preview.handle()) {
                 try {
-                    const auto picture = app.preview();
+                    auto picture = app.preview();
+                    const char* caption = nullptr;
+                    if (picture.frame || (!stats.running && !busy()) || !stats.error.empty()) {
+                        loading_frame.reset();
+                    } else if (loading_frame) {
+                        picture.frame = loading_frame;
+                        caption = stats.model_loading || !stats.model_revision ? "Loading model..."
+                                                                               : "Waiting for live video...";
+                    }
                     if (picture.frame)
                         texture.update(*picture.frame);
                     separate_preview.render({texture.id(), texture.w, texture.h}, picture, settings, stats,
-                                            names, simulate);
+                                            names, simulate, caption);
                 } catch (const std::exception& e) {
                     separate_preview.close();
                     pending_preview_close = true;
