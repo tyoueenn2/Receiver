@@ -6,6 +6,7 @@
 #include "receiver/local_mouse.hpp"
 #include "receiver/makcu.hpp"
 #include "receiver/model.hpp"
+#include "receiver/stream_rate.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -28,12 +29,19 @@ App::App(BackendFactory factory) : injected_(random_id()), backend_factory_(std:
     injected_.set_wake([this] { control_wake_.notify(); });
 }
 double Samples::percentile(double p) const {
-    auto n = size_t(std::min<uint64_t>(count, values.size()));
-    if (!n)
+    return percentile_since(0, p);
+}
+double Samples::percentile_since(uint64_t since, double p) const {
+    if (since >= count)
         return 0;
-    auto sorted = values;
-    std::sort(sorted.begin(), sorted.begin() + n);
-    return sorted[size_t(std::ceil(p * (n - 1)))];
+    const auto first = count - std::min<uint64_t>(count - since, values.size());
+    std::vector<double> sorted;
+    sorted.reserve(size_t(count - first));
+    for (auto i = first; i < count; ++i)
+        sorted.push_back(values[i % values.size()]);
+    const auto position = size_t(std::ceil(p * (sorted.size() - 1)));
+    std::nth_element(sorted.begin(), sorted.begin() + position, sorted.end());
+    return sorted[position];
 }
 std::array<double, 3> Samples::percentiles() const {
     const auto n = size_t(std::min<uint64_t>(count, values.size()));
@@ -46,6 +54,8 @@ std::array<double, 3> Samples::percentiles() const {
 }
 void App::fail(const std::string& error, ReleaseReason reason) {
     std::lock_guard lock(mutex_);
+    if (stream_test_)
+        finish_stream_test_locked("Session ended during stream tuning.");
     stats_.error = error;
     stats_.status = "Failed";
     stats_.armed = stats_.active = false;
@@ -165,6 +175,8 @@ void App::stop() {
         std::lock_guard lock(mutex_);
         stats_.running = false;
         stats_.model_loading = stats_.benchmarking = false;
+        if (stream_test_)
+            finish_stream_test_locked("Session stopped.");
         pending_model_.reset();
         pending_benchmark_.reset();
         latest_.reset();
@@ -238,7 +250,7 @@ void App::configure(const Settings& s, bool reload_model) {
         if (move_request_ && !move_protocol::terminal(move_result_.status))
             throw std::runtime_error("Wait for the move and return operation to finish");
         if (stats_.model_loading || stats_.benchmarking)
-            throw std::runtime_error("Wait for the model operation to finish");
+            throw std::runtime_error("Wait for the model or stream measurement to finish");
         restart = connection_settings_changed(s, settings_);
         if (restart) {
             stats_.armed = stats_.active = false;
@@ -251,12 +263,15 @@ void App::configure(const Settings& s, bool reload_model) {
             stats_.model_error.clear();
             stats_.model_message = "Loading selected model";
             stats_.benchmark = {};
+            stats_.stream_report = {};
             stats_.armed = stats_.active = false;
             ++epoch_;
             result_.reset();
             preview_ = {};
             injected_.release_all(ReleaseReason::configuration_restart, true);
         } else {
+            if (s.inference_fps != settings_.inference_fps || s.color.mode != settings_.color.mode)
+                stats_.stream_report = {};
             if (s.color.mode != settings_.color.mode || s.flick != settings_.flick ||
                 s.constant_tracking != settings_.constant_tracking ||
                 s.trigger.enabled != settings_.trigger.enabled ||
@@ -312,8 +327,108 @@ void App::benchmark(PerformanceGoal goal) {
     control_wake_.notify();
 }
 void App::cancel_benchmark() {
+    {
+        std::lock_guard lock(mutex_);
+        if (stream_test_)
+            finish_stream_test_locked("Stream tuning canceled.");
+    }
     benchmark_cancel_ = true;
+    receive_wake_.notify();
     cv_.notify_all();
+}
+
+void App::tune_live_stream() {
+    std::lock_guard lock(mutex_);
+    const auto now = now_ns();
+    if (stop_ || simulated_ || calibration_only_ || settings_.frame_source != "udp" ||
+        settings_.color.mode == 1 || stats_.model_loading || stats_.benchmarking ||
+        !stats_.synchronized || !stats_.last_detection_ns || now - stats_.last_detection_ns > 1'000'000'000)
+        throw std::runtime_error("Start a live UDP model session with a fresh, synchronized picture.");
+    if (calibration_state_.running || (move_request_ && !move_protocol::terminal(move_result_.status)))
+        throw std::runtime_error("Finish calibration or movement before tuning the stream.");
+
+    StreamTest test;
+    test.caps.push_back(settings_.sender_fps);
+    for (const int cap : {60, 120, 240})
+        if (cap != settings_.sender_fps)
+            test.caps.push_back(cap);
+    test.requested_at = now;
+    arm_locked(false, 0);
+    stats_.benchmarking = true;
+    stats_.stream_report = {};
+    stats_.stream_report.running = true;
+    stats_.stream_report.message = "Waiting for FrameSender to confirm the FPS cap.";
+    stream_test_ = std::move(test);
+    receive_wake_.notify();
+    control_wake_.notify();
+}
+
+void App::finish_stream_test_locked(std::string message) {
+    stream_test_.reset();
+    stats_.benchmarking = false;
+    stats_.stream_report.running = false;
+    stats_.stream_report.message = std::move(message);
+}
+
+void App::measure_stream_locked(int64_t now, bool sender_alive, int acknowledged_cap, int64_t acknowledged_at) {
+    auto& test = *stream_test_;
+    auto& report = stats_.stream_report;
+    const int cap = test.caps[report.samples.size()];
+    if (!sender_alive || acknowledged_cap != cap || acknowledged_at < test.requested_at ||
+        now - acknowledged_at >= stream_rate::lease_ns) {
+        if (now - test.requested_at >= 2'000'000'000)
+            finish_stream_test_locked(sender_alive ? "FPS cap was not confirmed. Use an updated FrameSender."
+                                                   : "FrameSender disconnected during the test.");
+        return;
+    }
+    if (!test.acknowledged_at) {
+        test.acknowledged_at = now;
+        report.message = cap ? "Testing " + std::to_string(cap) + " FPS." : "Testing Sender's current rate.";
+    }
+    if (now - test.acknowledged_at < 750'000'000)
+        return;
+    if (!test.sample_started) {
+        test.sample_started = now;
+        test.completed = stats_.network.completed;
+        test.expired = stats_.network.expired;
+        test.detections = stats_.detection_frames;
+        test.age_samples = stats_.capture_to_detection.count;
+        return;
+    }
+    if (now - test.sample_started < 2'500'000'000)
+        return;
+    if (stats_.detection_frames < test.detections || stats_.capture_to_detection.count < test.age_samples) {
+        finish_stream_test_locked("Timing counters were reset during the test.");
+        return;
+    }
+    const double seconds = double(now - test.sample_started) / 1e9;
+    const auto detections = stats_.detection_frames - test.detections;
+    const auto timed = stats_.capture_to_detection.count - test.age_samples;
+    StreamSample sample{cap, (stats_.network.completed - test.completed) / seconds,
+                        detections / seconds, {}, stats_.network.expired - test.expired};
+    if (timed >= 6 && timed >= detections - detections / 4)
+        sample.p95_ms = stats_.capture_to_detection.percentile_since(test.age_samples, .95);
+    report.samples.push_back(sample);
+    if (report.samples.size() < test.caps.size()) {
+        test.requested_at = now;
+        test.sample_started = test.acknowledged_at = 0;
+        report.message = "Switching FrameSender's FPS cap.";
+        return;
+    }
+    double peak = 0;
+    for (const auto& row : report.samples)
+        if (row.p95_ms)
+            peak = std::max(peak, row.detection_fps);
+    const StreamSample* best = nullptr;
+    for (const auto& row : report.samples)
+        if (row.p95_ms && row.detection_fps >= peak * .95 &&
+            (!best || row.expired < best->expired ||
+             (row.expired == best->expired && row.p95_ms < best->p95_ms)))
+            best = &row;
+    if (best)
+        report.recommended_cap = best->cap;
+    finish_stream_test_locked(best ? "Stream tuning complete."
+                                   : "Too few timed detections. Try again with continuous movement in view.");
 }
 namespace {
 void require_synthetic_ready(bool stopped, const Stats& stats, const Settings& settings,
@@ -409,6 +524,9 @@ void App::receive_loop() {
     uint64_t session = 0;
     int64_t last_hello = 0, last_ping = 0, pending_ping = 0, last_resolution = 0, next_network_update = 0;
     int requested_size = 0;
+    std::optional<stream_rate::Request> rate;
+    uint64_t rate_revision = 0;
+    int64_t rate_acknowledged = 0, last_rate_request = 0;
     int64_t last_cursor_request = 0;
     uint64_t cursor_token = random_id();
     std::array<std::pair<uint64_t, int64_t>, 8> cursor_queries{};
@@ -441,6 +559,8 @@ void App::receive_loop() {
                         pending_ping = last_ping = 0;
                         last_resolution = 0;
                         requested_size = 0;
+                        rate.reset();
+                        rate_acknowledged = last_rate_request = 0;
                         next_network_update = now;
                         std::lock_guard lock(mutex_);
                         clock_.reset();
@@ -453,6 +573,8 @@ void App::receive_loop() {
                         stats_.video_complete_ns = 0;
                         ++epoch_;
                         if (restarted) {
+                            if (stream_test_)
+                                finish_stream_test_locked("FrameSender restarted during the test.");
                             cancel_move_locked();
                             injected_.release_all(ReleaseReason::sender_restart, true);
                         }
@@ -487,6 +609,10 @@ void App::receive_loop() {
                                 break;
                             }
                     }
+                } else if (n == int(stream_rate::packet_size)) {
+                    const auto reply = stream_rate::decode(p, session, true);
+                    if (reply && reply == rate)
+                        rate_acknowledged = now;
                 } else if (n >= 48 && !std::memcmp(data.data(), "UVF1", 4)) {
                     auto frame = reassembly.accept(p, now);
                     if (frame) {
@@ -556,6 +682,7 @@ void App::receive_loop() {
             }
         }
         int size = 0;
+        std::optional<int> rate_cap;
         if (completed || now >= next_network_update) {
             next_network_update = now + 1'000'000;
             std::lock_guard lock(mutex_);
@@ -565,6 +692,14 @@ void App::receive_loop() {
             stats_.network = reassembly.stats;
             stats_.synchronized = clock_.synchronized(now);
             stats_.clock_uncertainty_ms = clock_.uncertainty_ms();
+            if (stream_test_)
+                measure_stream_locked(now, session && !sender_lost, rate ? int(rate->fps) : -1, rate_acknowledged);
+            if (session && !sender_lost) {
+                if (stream_test_)
+                    rate_cap = stream_test_->caps[stats_.stream_report.samples.size()];
+                else if (settings_.sender_fps || rate)
+                    rate_cap = settings_.sender_fps;
+            }
             stats_.replaced += replaced;
             if (completed) {
                 stats_.width = width;
@@ -581,6 +716,17 @@ void App::receive_loop() {
                 last_resolution = now;
             }
         }
+        if (rate_cap) {
+            if (!rate || rate->fps != *rate_cap) {
+                rate_revision = std::max(rate_revision + 1, uint64_t(now));
+                rate = stream_rate::Request{session, rate_revision, uint16_t(*rate_cap)};
+                rate_acknowledged = last_rate_request = 0;
+            }
+            if (!last_rate_request || now - last_rate_request >= stream_rate::renewal_ns) {
+                socket.send(stream_rate::encode(*rate), peer);
+                last_rate_request = now;
+            }
+        }
         if (would_block && !stop_) {
             // Packet readiness wakes immediately. The timer maintains receive
             // housekeeping when the sender pauses, without a 2 ms idle poll.
@@ -591,6 +737,10 @@ void App::receive_loop() {
                 wake_at = std::min(wake_at, last_cursor_request + 20'000'000);
             receive_wake_.wait(&socket, false, wake_at);
         }
+    }
+    if (rate && rate->fps) {
+        const auto revision = std::max(rate_revision + 1, uint64_t(now_ns()));
+        socket.send(stream_rate::encode({session, revision, 0}), peer);
     }
     std::lock_guard lock(mutex_);
     stats_.network = reassembly.stats;

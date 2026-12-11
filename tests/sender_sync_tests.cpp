@@ -1,12 +1,13 @@
 #include "receiver/app.hpp"
+#include "receiver/stream_rate.hpp"
 #include "test_support.hpp"
 #include <algorithm>
 #include <iostream>
 
 using namespace receiver;
 namespace {
-template <class F> void until(const App& app, const std::string& waiting_for, F predicate) {
-    const auto deadline = now_ns() + 3'000'000'000ll;
+template <class F> void until(const App& app, const std::string& waiting_for, F predicate, int ms = 3000) {
+    const auto deadline = now_ns() + int64_t(ms) * 1'000'000;
     while (!predicate()) {
         if (now_ns() > deadline) {
             const auto error = app.stats().error;
@@ -49,6 +50,8 @@ class Peer {
     UdpSocket socket{"127.0.0.1", 0};
     uint64_t session = 0x0102030405060708ull;
     std::vector<uint16_t> requests;
+    int rate = -1;
+    bool acknowledge_rate = false;
     bool frames = false;
     explicit Peer(int port) : target_(address("127.0.0.1", port)) {}
     void poll(bool heartbeat = true) {
@@ -67,6 +70,14 @@ class Peer {
             if (n <= 0)
                 break;
             CHECK(from == target_);
+            if (n == int(stream_rate::packet_size)) {
+                const auto request = stream_rate::decode(Bytes(packet.data(), size_t(n)), session);
+                CHECK(request.has_value());
+                rate = request->fps;
+                if (acknowledge_rate)
+                    CHECK(socket.send(stream_rate::encode(*request, true), target_));
+                continue;
+            }
             if (n != 24 || be64(packet.data() + 8) != session)
                 continue;
             if (!std::memcmp(packet.data(), "UVC1", 4)) {
@@ -141,6 +152,10 @@ void protocol_vectors() {
     test::rejects([] { encode_resolution_request(0, 320, 320); });
     test::rejects([] { encode_resolution_request(1, 0, 320); });
     test::rejects([] { encode_resolution_request(1, 320, 1025); });
+    constexpr std::array<uint8_t, 32> rate{
+        'U', 'V', 'T', '1', 1, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8,
+        0, 0, 0, 0, 0, 0, 0, 42, 0, 120, 0, 0, 0, 0, 0, 0};
+    CHECK((stream_rate::encode({0x0102030405060708ull, 42, 120}) == rate));
 }
 
 void receive_datagrams(UdpSocket& receive_socket, const Address& target) {
@@ -354,9 +369,69 @@ void recover_from_bind_failure() {
     CHECK(app.stats().running && app.stats().error.empty());
     app.stop();
 }
+
+void live_tuning() {
+    test::TempDirectory fixtures;
+    Settings s;
+    const auto model = fixtures.path / "model.onnx";
+    test::write(model, test::onnx({1, 3, 64, 64}));
+    s.model = model.string();
+    s.bind_ip = s.sender_ip = s.pi_ip = "127.0.0.1";
+    s.max_age_ms = 250;
+    s.sender_fps = 90;
+    auto pi_sink = bind_test_endpoints(s);
+    App app([](const Settings&, const BackendProgress&, const BackendCancel&) {
+        return std::make_unique<FakeBackend>(64);
+    });
+    Peer peer(s.frame_port);
+    peer.frames = true;
+    peer.acknowledge_rate = true;
+    app.start(s);
+    until(app, "a saved cap and synchronized detections", [&] {
+        peer.poll();
+        const auto status = app.status();
+        return peer.rate == 90 && status.synchronized && status.detection_frames > 1;
+    });
+    app.tune_live_stream();
+    until(app, "a completed live tuning sweep", [&] {
+        peer.poll();
+        CHECK(!app.status().armed);
+        return !app.status().stream_report.running;
+    }, 18000);
+    const auto report = app.status().stream_report;
+    CHECK(report.samples.size() == 4 && report.recommended_cap.has_value());
+    CHECK(report.samples.front().cap == 90 && report.samples.front().video_fps > 0);
+    for (const auto& row : report.samples)
+        CHECK(row.p95_ms.has_value() && row.detection_fps > 0);
+    until(app, "restoring the saved cap", [&] { peer.poll(); return peer.rate == 90; });
+
+    app.tune_live_stream();
+    app.cancel_benchmark();
+    CHECK(!app.status().benchmarking && !app.status().stream_report.recommended_cap);
+    auto config = app.settings();
+    config.sender_fps = *report.recommended_cap == 240 ? 120 : 240;
+    app.configure(config);
+    until(app, "applying a different cap", [&] { peer.poll(); return peer.rate == config.sender_fps; });
+
+    peer.acknowledge_rate = false;
+    app.tune_live_stream();
+    until(app, "an unsupported Sender response", [&] {
+        peer.poll();
+        return !app.status().stream_report.running;
+    });
+    CHECK(app.status().stream_report.message.find("updated FrameSender") != std::string::npos);
+    peer.frames = false;
+    app.stop();
+    until(app, "the rate release on stop", [&] { peer.poll(false); return peer.rate == 0; });
+}
 } // namespace
-int main() {
+int main(int argc, char** argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--live-tuning") {
+            live_tuning();
+            std::cout << "Live tuning, saved cap restoration and timeout passed\n";
+            return 0;
+        }
         protocol_vectors();
         synchronization();
         bounded_video_drain();

@@ -48,7 +48,8 @@ class PreviewWindow {
     void close();
     bool update_options(const InterfaceSettings& settings);
     void render(const PreviewImage& image, const Preview& picture, const Settings& settings,
-                const AppStatus& stats, const std::vector<std::string>& names, bool simulated);
+                const AppStatus& stats, const std::vector<std::string>& names, bool simulated,
+                const char* caption);
     void present();
     bool close_requested() const {
         return close_requested_;
@@ -94,7 +95,8 @@ class PreviewWindow {
     bool update_options(const InterfaceSettings& settings);
     void process_event(const SDL_Event& event);
     void render(const PreviewImage& image, const Preview& picture, const Settings& settings,
-                const AppStatus& stats, const std::vector<std::string>& names, bool simulated);
+                const AppStatus& stats, const std::vector<std::string>& names, bool simulated,
+                const char* caption);
     void present();
     void save_frame(const char* path);
     bool close_requested() const {

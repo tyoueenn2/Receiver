@@ -65,6 +65,21 @@ previous setup. A preset does not change `setup.json` or start image
 collection. To keep tuning changes, use **Update preset from current
 settings**. Start FrameSender separately if the setup uses network video.
 
+Once video, model and mouse output are ready, Receiver remembers that live
+setup. Select **Resume last session** in Setup to open it again with mouse
+control off. FrameSender remembers its own last working settings. Start
+sending on the capture PC to reconnect the video. When going live from a
+video preview, Receiver shows the last picture while the model warms.
+
+For network video, open **Model → Live video tuning** and select **Tune this
+setup** after the live preview and timing are ready. Leave continuous motion
+on the sending display while Receiver compares the current cap with 60, 120
+and 240 FPS. Both apps need builds with live tuning support. **Apply and save
+Sender cap** saves the recommended rate in the last-session settings and in
+the active named preset, when one is open. Use **FrameSender's own rate** to
+clear the saved override. The p95 timing covers capture through published
+detections and is shown in milliseconds.
+
 ## Use Receiver shortcuts from the FrameSender PC
 
 1. In Receiver's **Setup → Shortcuts**, select **Pair a Sender for shortcuts**

@@ -310,7 +310,10 @@ void session_presets(const std::filesystem::path& root) {
     config.sender_ip = "192.0.2.20";
     config.model = "weights.pt";
     config.collection.enabled = true;
+    config.sender_fps = 120;
+    CHECK(!first.last_session());
     first.save_session_preset({"Sender + Pi", config, false});
+    first.save_last_session({"Sender + Pi", config, false});
     rejects([&] { first.save_session_preset({"Sender + Pi", config, false}); });
     rejects([&] { first.save_session_preset({"bad##name", config, false}); });
     CHECK(read_json_file(first.setup_path()) == machine_defaults);
@@ -320,6 +323,11 @@ void session_presets(const std::filesystem::path& root) {
     CHECK(entries.size() == 1 && entries.front().name == "Sender + Pi" && !entries.front().practice);
     CHECK(std::filesystem::path(entries.front().settings.model).is_absolute());
     CHECK(!entries.front().settings.collection.enabled);
+    CHECK(entries.front().settings.sender_fps == 120);
+    const auto last = restarted.last_session();
+    CHECK(last && last->name == "Sender + Pi" && !last->practice &&
+          last->settings.frame_port == 5380 && last->settings.sender_fps == 120 &&
+          !last->settings.collection.enabled && std::filesystem::path(last->settings.model).is_absolute());
     restarted.use_session_setup(entries.front().settings);
     CHECK(restarted.apply_setup(restarted.current).sender_ip == config.sender_ip &&
           restarted.apply_setup(restarted.current).frame_port == 5380);

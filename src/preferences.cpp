@@ -55,6 +55,28 @@ void Preferences::use_session_setup(const Settings& settings) {
     validate(settings);
     session_setup_ = setup_values(settings);
 }
+std::optional<SessionPreset> Preferences::last_session() const {
+    const auto path = root_ / "last-session.json";
+    if (!std::filesystem::exists(path))
+        return std::nullopt;
+    const auto value = read_json_file(path);
+    auto name = value.at("preset").get<std::string>();
+    if (value.value("version", 0) != 1 || (!name.empty() && !valid_preset_name(name)))
+        throw std::runtime_error("Invalid last session");
+    auto settings = settings_from_json(value.at("settings"));
+    settings.collection.enabled = false;
+    return SessionPreset{std::move(name), std::move(settings), false};
+}
+void Preferences::save_last_session(const SessionPreset& session) const {
+    auto settings = session.settings;
+    if (!settings.model.empty())
+        settings.model = std::filesystem::absolute(settings.model).lexically_normal().string();
+    settings.collection.enabled = false;
+    validate(settings);
+    std::filesystem::create_directories(root_);
+    write_json_atomic({{"version", 1}, {"preset", session.name}, {"settings", settings_json(settings)}},
+                      root_ / "last-session.json");
+}
 std::vector<SessionPreset> Preferences::session_presets() const {
     const auto path = root_ / "session-presets.json";
     if (!std::filesystem::exists(path))
