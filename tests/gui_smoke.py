@@ -29,7 +29,7 @@ def main():
         'connections': 'Setup', 'models': 'Model', 'preview': 'Preview', 'targeting': 'Targets',
         'activation': 'When it runs', 'movement': 'Movement', 'auto-click': 'Triggerbot',
         'silent-aim': 'Silent Aim',
-        'profiles': 'Profiles', 'data-capture': 'Save images', 'app': 'App settings',
+        'profiles': 'Profiles', 'data-capture': 'Capture and replay', 'app': 'App settings',
         'diagnostics': 'Diagnostics',
     }
     pages = list(labels)

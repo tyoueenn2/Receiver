@@ -60,8 +60,8 @@ struct Frame {
     FrameHeader header;
     int64_t first_ns = 0, complete_ns = 0;
     std::vector<uint8_t, FrameAllocator<uint8_t>> pixels;
-    explicit Frame(const std::shared_ptr<FrameMemoryResource>& memory = {})
-        : pixels(max_frame_bytes, FrameAllocator<uint8_t>(memory)) {}
+    explicit Frame(const std::shared_ptr<FrameMemoryResource>& memory = {}, size_t size = max_frame_bytes)
+        : pixels(size, FrameAllocator<uint8_t>(memory)) {}
     bool cuda_pinned() const noexcept { return pixels.get_allocator().resource()->cuda_pinned(); }
 };
 

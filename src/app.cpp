@@ -7,6 +7,7 @@
 #include "receiver/makcu.hpp"
 #include "receiver/model.hpp"
 #include "receiver/stream_rate.hpp"
+#include "receiver/receiver_stats_wire.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -96,6 +97,7 @@ void App::start(const Settings& settings, bool simulated, bool calibration_only)
         latest_.reset();
         result_.reset();
         preview_ = {};
+        clear_collection_locked();
         clock_.reset();
         ++epoch_;
         simulated_ = simulated;
@@ -181,6 +183,7 @@ void App::stop() {
         pending_benchmark_.reset();
         latest_.reset();
         preview_ = {};
+        clear_collection_locked();
         stats_.video_complete_ns = 0;
         calibration_frame_.reset();
         if (auto memory = frame_memory_.exchange({}))
@@ -268,6 +271,7 @@ void App::configure(const Settings& s, bool reload_model) {
             ++epoch_;
             result_.reset();
             preview_ = {};
+            clear_collection_locked();
             injected_.release_all(ReleaseReason::configuration_restart, true);
         } else {
             if (s.inference_fps != settings_.inference_fps || s.color.mode != settings_.color.mode)
@@ -287,6 +291,8 @@ void App::configure(const Settings& s, bool reload_model) {
             }
             if (s.color.mode != settings_.color.mode)
                 preview_ = {};
+            if (s.collection != settings_.collection)
+                clear_collection_locked();
             settings_ = s;
             ++epoch_;
             result_.reset();
@@ -488,6 +494,12 @@ AppStatus App::status() const {
     AppStatus status = stats_;
     status.injection = std::move(injection);
     status.running = !stop_;
+    status.replay_frames = replay_.size();
+    status.capture_pending = capture_request_ns_ && now_ns() - capture_request_ns_ <= 1'000'000'000;
+    status.capture_recording = manual_capture_ns_ &&
+        now_ns() - manual_capture_ns_ < int64_t(settings_.collection.replay_seconds) * 1'000'000'000;
+    if (capture_request_ns_ && !status.capture_pending)
+        status.collection_error = "No live frame arrived for the requested capture.";
     if (auto memory = frame_memory_.load())
         status.frame_memory = frame_memory_status(memory);
     return status;
@@ -512,6 +524,44 @@ Preview App::preview() const {
     std::lock_guard lock(mutex_);
     return preview_;
 }
+void App::clear_collection_locked() {
+    replay_.clear();
+    replay_bytes_ = 0;
+    capture_request_ns_ = manual_capture_ns_ = 0;
+}
+bool App::capture_frame() {
+    std::lock_guard lock(mutex_);
+    if (stop_ || stats_.calibration_only || stats_.model_loading || stats_.benchmarking ||
+        !settings_.collection.enabled || settings_.collection.mode != CollectionMode::hotkey)
+        return false;
+    capture_request_ns_ = now_ns();
+    stats_.collection_error.clear();
+    return true;
+}
+std::vector<Preview> App::instant_replay() const {
+    std::lock_guard lock(mutex_);
+    if (!settings_.collection.enabled || settings_.collection.mode != CollectionMode::replay)
+        return {};
+    return {replay_.begin(), replay_.end()};
+}
+bool App::start_capture_clip() {
+    std::lock_guard lock(mutex_);
+    if (stop_ || stats_.calibration_only || stats_.model_loading || stats_.benchmarking ||
+        !settings_.collection.enabled || settings_.collection.mode != CollectionMode::manual)
+        return false;
+    clear_collection_locked();
+    manual_capture_ns_ = now_ns();
+    stats_.collection_error.clear();
+    return true;
+}
+std::vector<Preview> App::finish_capture_clip() {
+    std::lock_guard lock(mutex_);
+    if (!settings_.collection.enabled || settings_.collection.mode != CollectionMode::manual)
+        return {};
+    std::vector<Preview> clip(replay_.begin(), replay_.end());
+    clear_collection_locked();
+    return clip;
+}
 void App::receive_loop() {
     Settings cfg;
     {
@@ -527,6 +577,8 @@ void App::receive_loop() {
     std::optional<stream_rate::Request> rate;
     uint64_t rate_revision = 0;
     int64_t rate_acknowledged = 0, last_rate_request = 0;
+    int64_t last_stats_reply = 0;
+    uint64_t previous_complete = 0, previous_detections = 0;
     int64_t last_cursor_request = 0;
     uint64_t cursor_token = random_id();
     std::array<std::pair<uint64_t, int64_t>, 8> cursor_queries{};
@@ -561,6 +613,7 @@ void App::receive_loop() {
                         requested_size = 0;
                         rate.reset();
                         rate_acknowledged = last_rate_request = 0;
+                        last_stats_reply = 0;
                         next_network_update = now;
                         std::lock_guard lock(mutex_);
                         clock_.reset();
@@ -570,6 +623,7 @@ void App::receive_loop() {
                         latest_.reset();
                         result_.reset();
                         preview_ = {};
+                        clear_collection_locked();
                         stats_.video_complete_ns = 0;
                         ++epoch_;
                         if (restarted) {
@@ -609,6 +663,48 @@ void App::receive_loop() {
                                 break;
                             }
                     }
+                } else if (n == int(receiver_stats_wire::query_size) && !std::memcmp(data.data(), "UVIQ", 4)) {
+                    const auto query = receiver_stats_wire::parse_query(p, session);
+                    if (!query || now - last_hello > 100'000'000 ||
+                        (last_stats_reply && now - last_stats_reply < 200'000'000))
+                        return;
+                    using namespace receiver_stats_wire;
+                    Sample sample;
+                    sample.query = *query;
+                    const auto bounded = [](double value) {
+                        return uint32_t(std::clamp(value, 0., double(unavailable - 1)));
+                    };
+                    {
+                        std::lock_guard lock(mutex_);
+                        const auto recent = stats_.video_complete_ns && now >= stats_.video_complete_ns &&
+                                            now - stats_.video_complete_ns <= 250'000'000;
+                        sample.flags = (recent ? video_live : 0) | (stats_.model_revision ? model_ready : 0) |
+                            (stats_.model_loading ? model_loading : 0) | (stats_.pi_ready ? mouse_ready : 0) |
+                            (stats_.armed ? armed : 0) | (stats_.active ? active : 0) |
+                            (stats_.error.empty() ? 0 : error);
+                        sample.width = uint16_t(width);
+                        sample.height = uint16_t(height);
+                        const auto rate_since = [&](uint64_t count, uint64_t previous) {
+                            return last_stats_reply && count >= previous
+                                       ? bounded(double(count - previous) * 1e12 / double(now - last_stats_reply))
+                                       : 0u;
+                        };
+                        sample.video_mfps = rate_since(reassembly.stats.completed, previous_complete);
+                        sample.detection_mfps = rate_since(stats_.detection_frames, previous_detections);
+                        previous_complete = reassembly.stats.completed;
+                        previous_detections = stats_.detection_frames;
+                        if (stats_.video_complete_ns)
+                            sample.last_frame_us = bounded(double(now - stats_.video_complete_ns) / 1000);
+                        if (stats_.synchronized && stats_.capture_to_detection.count)
+                            sample.capture_p95_us = bounded(stats_.capture_to_detection.percentile(.95) * 1000);
+                        if (stats_.inference.count)
+                            sample.inference_p95_us = bounded(stats_.inference.percentile(.95) * 1000);
+                        sample.completed = bounded(double(reassembly.stats.completed));
+                        sample.incomplete = bounded(double(reassembly.stats.expired) + reassembly.stats.evicted);
+                        sample.stale = bounded(double(stats_.stale));
+                    }
+                    last_stats_reply = now;
+                    socket.send(receiver_stats_wire::encode(sample), peer);
                 } else if (n == int(stream_rate::packet_size)) {
                     const auto reply = stream_rate::decode(p, session, true);
                     if (reply && reply == rate)
@@ -805,7 +901,8 @@ void App::inference_loop() {
                                : simulated_            ? ""
                                                        : "Model ready.";
     }
-    int64_t last_preview = 0, next_inference = 0, last_collection = 0;
+    int64_t last_preview = 0, next_inference = 0, last_collection = 0, last_replay = 0;
+    uint64_t capture_index = 0;
     ColorMatcher color_matcher;
     std::unique_ptr<LocalCapture> capture;
     if (initial.frame_source == "local")
@@ -1052,9 +1149,9 @@ void App::inference_loop() {
         }
         auto colors = cfg.color.mode ? color_matcher.build(*frame, cfg.color) : nullptr;
         auto done = now_ns();
-        const bool collect = cfg.collection.enabled &&
-                             done - last_collection >= int64_t(cfg.collection.interval_ms) * 1'000'000;
-        auto labels = collect && cfg.collection.auto_label ? detections : std::vector<Detection>{};
+        bool collect = false, buffer = false;
+        int64_t request = 0, recording = 0;
+        std::vector<Detection> labels;
         {
             std::lock_guard lock(mutex_);
             ++stats_.inferred;
@@ -1062,6 +1159,29 @@ void App::inference_loop() {
             stats_.inference.add(infer);
             stats_.postprocess.add(double(done - post_start) / 1e6);
             if (epoch == epoch_ && !stop_) {
+                if (cfg.collection.enabled && !calibration_only_) {
+                    if (capture_request_ns_ && done - capture_request_ns_ > 1'000'000'000) {
+                        capture_request_ns_ = 0;
+                        stats_.collection_error = "No live frame arrived for the requested capture.";
+                    }
+                    if (cfg.collection.mode == CollectionMode::hotkey) {
+                        request = capture_request_ns_;
+                        collect = request && frame->complete_ns >= request;
+                    } else if (cfg.collection.mode == CollectionMode::interval) {
+                        collect = done - last_collection >= int64_t(cfg.collection.interval_ms) * 1'000'000;
+                    } else if (cfg.collection.mode == CollectionMode::replay) {
+                        buffer = done - last_replay >= 66'666'666;
+                    } else if (manual_capture_ns_) {
+                        if (done - manual_capture_ns_ >= int64_t(cfg.collection.replay_seconds) * 1'000'000'000) {
+                            manual_capture_ns_ = 0;
+                        } else {
+                            recording = manual_capture_ns_;
+                            buffer = frame->complete_ns >= recording && done - last_replay >= 66'666'666;
+                        }
+                    }
+                    if (buffer || (collect && cfg.collection.auto_label))
+                        labels = detections;
+                }
                 result_ = Result{frame, std::move(detections), epoch, ++result_id_, deadline, done, colors};
                 if (cfg.color.mode != 1) {
                     const auto published_at = now_ns();
@@ -1081,6 +1201,37 @@ void App::inference_loop() {
                 }
             }
         }
+        if (buffer) {
+            last_replay = done;
+            try {
+                auto copy = copy_capture_frame(*frame);
+                std::lock_guard lock(mutex_);
+                if (epoch == epoch_ && !stop_ && (!recording || recording == manual_capture_ns_)) {
+                    constexpr size_t replay_capacity = 64 * 1024 * 1024;
+                    if (!replay_.empty()) {
+                        const auto& last = replay_.back().frame->header;
+                        if (last.session != copy->header.session || last.width != copy->header.width ||
+                            last.height != copy->header.height || last.format != copy->header.format)
+                            clear_collection_locked();
+                    }
+                    if (recording && replay_bytes_ + copy->pixels.size() > replay_capacity)
+                        manual_capture_ns_ = 0;
+                    if (!recording || manual_capture_ns_) {
+                        const auto cutoff = copy->complete_ns - int64_t(cfg.collection.replay_seconds) * 1'000'000'000;
+                        while (!replay_.empty() && (replay_bytes_ + copy->pixels.size() > replay_capacity ||
+                                                   replay_.front().frame->complete_ns < cutoff)) {
+                            replay_bytes_ -= replay_.front().frame->pixels.size();
+                            replay_.pop_front();
+                        }
+                        replay_bytes_ += copy->pixels.size();
+                        replay_.push_back({std::move(copy), std::move(labels), {}, {}});
+                    }
+                }
+            } catch (const std::exception& e) {
+                std::lock_guard lock(mutex_);
+                stats_.collection_error = e.what();
+            }
+        }
         if (collect) {
             try {
                 if (!collector)
@@ -1091,9 +1242,15 @@ void App::inference_loop() {
                         stats_.collection_error = error;
                     });
                 const auto name = collection_session + "-" + std::to_string(frame->header.session) + "-" +
-                                  std::to_string(frame->header.sequence);
-                if (collector->enqueue(*frame, labels, cfg.collection, name))
+                                  std::to_string(frame->header.sequence) + "-" + std::to_string(++capture_index);
+                if (collector->enqueue(*frame, labels, cfg.collection, name)) {
                     last_collection = done;
+                    if (request) {
+                        std::lock_guard lock(mutex_);
+                        if (capture_request_ns_ == request)
+                            capture_request_ns_ = 0;
+                    }
+                }
             } catch (const std::exception& e) {
                 last_collection = done;
                 std::lock_guard lock(mutex_);

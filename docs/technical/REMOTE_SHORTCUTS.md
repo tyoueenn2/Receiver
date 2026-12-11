@@ -10,7 +10,8 @@ and ends the remote session without interrupting video.
 
 On either PC, use Ctrl+Alt+A to arm, Ctrl+Alt+F10 to disarm, Ctrl+Alt+V/H to
 show/hide the preview, Ctrl+Alt+U for status, and Ctrl+Alt+Q/E to change settings
-page. When enabled, the chosen next-model key can also be used with Ctrl+Alt
+page. Ctrl+Alt+C saves a frame or opens an instant replay according to the
+selected Receiver capture mode. When enabled, the chosen next-model key can also be used with Ctrl+Alt
 unless it conflicts with a reserved shortcut. Use left Alt on Windows. Sender
 and Windows Receiver shortcuts work out of focus; Linux Receiver shortcuts
 require its window to have focus. The original Windows global Delete stop and

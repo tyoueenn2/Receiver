@@ -47,11 +47,24 @@ config...** reads supported values from an Aimmy `.cfg` file and shows conversio
 notes. It keeps the current connections and model path. Save the result as a
 Receiver JSON profile. See [saved preferences](MODEL_WORKFLOWS.md#saved-preferences-and-libraries).
 
-## Save images
+## Capture and replay
 
-Use **Save images** to opt in to saving frames and choose a folder and save
-interval. Receiver writes RGB PPM images to `images/` and optional YOLO text
-labels to `labels/`. Collection can run with assistance disarmed. Generated
-labels contain model predictions, so review the labels and class IDs before
-using them for training. Collection can reduce throughput, and write errors
-appear on the **Save images** page.
+Open **Capture and replay** and choose a **Capture mode**. New profiles
+start with capture off.
+
+- **Off** keeps the live feed available for detection and preview.
+- **On hotkey** saves one new frame when you press **Ctrl+Alt+C** or click
+  **Save next frame**.
+- **Instant replay** retains up to 12 seconds, 15 frames per second, and
+  64 MiB in memory. Press **Ctrl+Alt+C** or click **Play instant replay**
+  to review the buffered frames. Playback disarms mouse control. Use the
+  playback slider to seek or **Save replay frames** to write the images,
+  frame timing, and class names in a replay folder.
+- **Record on hotkey** starts a bounded clip with **Ctrl+Alt+C**. Press it
+  again to finish and play the clip. Frame buffering begins when you press
+  the hotkey and stops at the duration or memory limit.
+- **Interval** saves frames on the configured interval during a live session.
+
+The hotkey also works from a paired FrameSender. Image output uses RGB PPM
+and can include YOLO labels derived from model predictions. Review labels
+before using them for training. Capture errors appear on the collection page.

@@ -113,7 +113,7 @@ constexpr PageInfo settings_pages[] = {
     {Page::profiles, "profiles", "Profiles", "Tools",
      "Save a setup, restore a profile, or import an Aimmy configuration.",
      "saved settings load open file json cfg import export configuration"},
-    {Page::capture, "data-capture", "Save images", "Tools",
+    {Page::capture, "data-capture", "Capture and replay", "Tools",
      "Save received images and optional training labels to a local folder.",
      "data capture dataset collection frames yolo auto label interval directory recording output"},
     {Page::preferences, "app", "App settings", "Tools",
@@ -466,6 +466,41 @@ int run_gui(const std::string& options) {
     std::string model_draft, model_filter, profile_filter;
     int performance_goal = 1;
     std::vector<receiver::LibraryEntry> library;
+    receiver::ModelImport model_import;
+    bool show_import_options = false;
+    int import_fixed_size = 0, import_engine_action = 0;
+    std::string import_progress;
+    std::mutex import_mutex;
+    std::atomic<bool> import_cancelled = false;
+    std::future<receiver::ModelBundle> import_task;
+    const auto prepare_import = [&](const std::filesystem::path& source, const std::filesystem::path& bundle) {
+        try {
+            model_import = {};
+            model_import.source = source;
+            model_import.existing_bundle = bundle;
+            model_import.input_size = settings.input_size;
+            import_fixed_size = 0;
+            auto ext = source.extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(),
+                           [](unsigned char c) { return char(std::tolower(c)); });
+            if (ext == ".onnx") {
+                receiver::Settings probe;
+                probe.model = source.string();
+                const auto info = receiver::inspect_model(probe);
+                import_fixed_size = info.fixed_size;
+                if (info.preferred_size)
+                    model_import.input_size = info.preferred_size;
+            } else if (ext != ".pt") {
+                throw std::runtime_error("Select an .onnx model or .pt checkpoint to import");
+            }
+            import_engine_action = bundle.empty() ? 0 : 1;
+            show_import_options = true;
+            error.clear();
+        } catch (const std::exception& e) {
+            show_import_options = false;
+            error = e.what();
+        }
+    };
     if ((!smoke && !demo) || preset_smoke) {
         try {
             preferences.load();
@@ -622,6 +657,12 @@ int run_gui(const std::string& options) {
     };
     Texture texture;
     Texture inline_texture;
+    Texture replay_texture;
+    std::vector<receiver::Preview> playback;
+    std::vector<std::string> playback_names;
+    std::future<std::string> replay_save;
+    float replay_position = 0;
+    bool replay_playing = false, replay_simulated = false;
     receiver::gui::PreviewWindow separate_preview;
     bool pending_preview_close = false;
     const auto refresh_setup_drafts = [&] {
@@ -761,6 +802,23 @@ int run_gui(const std::string& options) {
             }
             if (preset_session && !app.status().running)
                 restore_before_preset();
+        }
+        if (replay_save.valid() && replay_save.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            try {
+                notice = "Replay saved to " + replay_save.get();
+            } catch (const std::exception& e) {
+                error = e.what();
+            }
+        }
+        if (import_task.valid() && import_task.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            try {
+                const auto imported = import_task.get();
+                library = preferences.library();
+                model_draft = imported.preferred().path.string();
+                notice = "Added " + imported.name + " to the model library.";
+            } catch (const std::exception& e) {
+                error = e.what();
+            }
         }
         auto stats = app.status();
         auto video = video_preview.snapshot();
@@ -908,7 +966,9 @@ int run_gui(const std::string& options) {
                 {
                     std::vector<std::string> models;
                     for (const auto& entry : library)
-                        if (entry.model) models.push_back(entry.path.string());
+                        if (entry.model)
+                            models.push_back(entry.bundle && entry.bundle->find(settings.model)
+                                                 ? settings.model : entry.path.string());
                     if (models.empty()) {
                         notice = "Add a model in Model before using the switch key.";
                         return Outcome::blocked;
@@ -936,6 +996,36 @@ int run_gui(const std::string& options) {
                 }
             case Action::test:
                 return Outcome::applied;
+            case Action::capture: {
+                using Mode = receiver::CollectionMode;
+                const bool manual = settings.collection.enabled && settings.collection.mode == Mode::manual;
+                if (manual && !stats.capture_recording && !stats.replay_frames) {
+                    if (!app.start_capture_clip())
+                        return Outcome::blocked;
+                    notice = "Recording a clip.";
+                    return Outcome::applied;
+                }
+                if (manual || (settings.collection.enabled && settings.collection.mode == Mode::replay)) {
+                    auto clip = manual ? app.finish_capture_clip() : app.instant_replay();
+                    if (clip.empty()) {
+                        notice = manual ? "The recording received no frames." : "Wait for the replay buffer.";
+                        return Outcome::blocked;
+                    }
+                    app.arm(false);
+                    playback = std::move(clip);
+                    playback_names = names;
+                    replay_position = 0;
+                    replay_playing = true;
+                    replay_simulated = simulate;
+                    go_to(Page::capture);
+                    return Outcome::applied;
+                }
+                if (app.capture_frame()) {
+                    notice = "Waiting for the next frame to save.";
+                    return Outcome::applied;
+                }
+                return Outcome::blocked;
+            }
             case Action::goodbye:
                 app.end_shortcut_arm();
                 return Outcome::applied;
@@ -1861,21 +1951,114 @@ int run_gui(const std::string& options) {
                 if (auto path = file_dialog.choose(window, false, 1, "model"))
                     open_model(*path);
             hover_help(model_help);
+            ImGui::SameLine();
+            ImGui::BeginDisabled(import_task.valid());
+            if (ImGui::Button("Import model...") || file_dialog.ready("model-import"))
+                if (auto path = file_dialog.choose(window, false, 1, "model-import"))
+                    prepare_import(*path, {});
+            ImGui::EndDisabled();
             input_string("Search models", model_filter);
-            ImGui::BeginChild("Model library", ImVec2(0, 115), ImGuiChildFlags_Borders);
+            ImGui::BeginChild("Model library", ImVec2(0, 145), ImGuiChildFlags_Borders);
             bool found_model = false;
             for (const auto& item : library)
                 if (item.model && matches(item.name, model_filter)) {
                     found_model = true;
                     ImGui::PushID(item.path.string().c_str());
-                    if (ImGui::Selectable(item.name.c_str(), item.path.string() == settings.model))
-                        open_model(item.path.string());
-                    hover_help(item.path.string().c_str());
+                    if (item.bundle) {
+                        const auto& bundle = *item.bundle;
+                        if (ImGui::TreeNode(item.name.c_str())) {
+                            const auto source_label = "ONNX source (" + std::to_string(bundle.onnx.input_size) + ")";
+                            if (ImGui::Selectable(source_label.c_str(), bundle.onnx.path.string() == settings.model))
+                                open_model(bundle.onnx.path.string());
+                            hover_help(bundle.onnx.path.string().c_str());
+                            for (const auto& engine : bundle.engines) {
+                                const auto label = engine.path.filename().string();
+                                if (ImGui::Selectable(label.c_str(), engine.path.string() == settings.model))
+                                    open_model(engine.path.string());
+                                hover_help(engine.path.string().c_str());
+                            }
+#ifdef RECEIVER_HAS_TENSORRT
+                            ImGui::BeginDisabled(import_task.valid());
+                            if (ImGui::SmallButton("Build FP16 variant"))
+                                prepare_import(bundle.onnx.path, bundle.directory);
+                            ImGui::EndDisabled();
+#endif
+                            ImGui::TreePop();
+                        }
+                    } else {
+                        if (ImGui::Selectable(item.name.c_str(), item.path.string() == settings.model))
+                            open_model(item.path.string());
+                        hover_help(item.path.string().c_str());
+                    }
                     ImGui::PopID();
                 }
             if (!found_model)
                 status_note(model_filter.empty() ? "No models" : "No matching models");
             ImGui::EndChild();
+            if (show_import_options) {
+                section("Import options");
+                ImGui::TextWrapped("%s", model_import.source.filename().string().c_str());
+                const bool adding_variant = !model_import.existing_bundle.empty();
+                ImGui::BeginDisabled(import_fixed_size != 0);
+                ImGui::InputInt("Square input size", &model_import.input_size, 32, 128);
+                ImGui::EndDisabled();
+                if (import_fixed_size)
+                    hover_help("This ONNX graph uses a fixed input size.");
+                if (!adding_variant)
+                    combo("Engine", &import_engine_action, "ONNX only\0Build FP16 engine\0Attach existing engine\0");
+                if (import_engine_action == 2) {
+                    if (ImGui::Button("Choose engine...") || file_dialog.ready("import-engine"))
+                        if (auto path = file_dialog.choose(window, false, 1, "import-engine"))
+                            model_import.existing_engine = *path;
+                    if (!model_import.existing_engine.empty())
+                        ImGui::TextWrapped("%s", model_import.existing_engine.filename().string().c_str());
+                }
+                bool can_import = model_import.input_size >= 32 && model_import.input_size <= 1024 &&
+                                  model_import.input_size % 32 == 0 &&
+                                  (import_engine_action != 2 || !model_import.existing_engine.empty());
+#ifndef RECEIVER_HAS_TENSORRT
+                if (import_engine_action == 1) {
+                    ImGui::TextWrapped("Use a TensorRT build of Receiver to create an engine.");
+                    can_import = false;
+                }
+#endif
+                ImGui::BeginDisabled(!can_import || import_task.valid());
+                if (ImGui::Button(adding_variant ? "Build engine" : "Add to model library")) {
+                    model_import.build_engine = import_engine_action == 1;
+                    if (import_engine_action != 2)
+                        model_import.existing_engine.clear();
+                    model_import.python = settings.omni_python;
+                    model_import.omni_source = settings.omni_source;
+                    import_cancelled = false;
+                    {
+                        std::lock_guard lock(import_mutex);
+                        import_progress = "Starting model import";
+                    }
+                    import_task = std::async(std::launch::async, [&, request = model_import] {
+                        return receiver::import_model_bundle(request, [&](const std::string& message) {
+                            std::lock_guard lock(import_mutex);
+                            import_progress = message;
+                        }, [&] { return import_cancelled.load(); });
+                    });
+                    show_import_options = false;
+                }
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                if (ImGui::Button("Close import options"))
+                    show_import_options = false;
+            }
+            if (import_task.valid()) {
+                std::string message;
+                {
+                    std::lock_guard lock(import_mutex);
+                    message = import_progress;
+                }
+                ImGui::TextWrapped("%s", message.c_str());
+                ImGui::BeginDisabled(import_cancelled);
+                if (ImGui::Button(import_cancelled ? "Cancelling import..." : "Cancel import"))
+                    import_cancelled = true;
+                ImGui::EndDisabled();
+            }
             section("Inference settings");
             changed |= ImGui::Checkbox("Use model-recommended input size", &settings.auto_size);
             hover_help("Fixed-size models always use their required size.");
@@ -2821,24 +3004,48 @@ int run_gui(const std::string& options) {
         }
 
         if (rendered_page == Page::capture) {
-
+            auto& collection = settings.collection;
+            using Mode = receiver::CollectionMode;
             const bool columns = setting_columns("Capture groups");
-            changed |= ImGui::Checkbox("Save received images", &settings.collection.enabled);
-            hover_help("Save frames during a session, including while mouse control is off.");
-            changed |= input_string("Output folder", settings.collection.directory, "Lossless PPM files go in images/.");
-            float interval = settings.collection.interval_ms / 1000.f;
-            if (slider_float("Time between saved images", &interval, .1f, 10, "%.1f s",
-                             "Short intervals can reduce processing speed.")) {
-                settings.collection.interval_ms = int(std::round(interval * 1000));
+            int capture_mode = collection.enabled ? int(collection.mode) + 1 : 0;
+            if (combo("Capture mode", &capture_mode, "Off\0Interval\0On hotkey\0Instant replay\0Record on hotkey\0")) {
+                collection.enabled = capture_mode != 0;
+                if (collection.enabled)
+                    collection.mode = Mode(capture_mode - 1);
                 changed = true;
+            }
+            if (collection.enabled && collection.mode == Mode::interval)
+                changed |= slider_int("Time between saved images", &collection.interval_ms, 100, 60'000, "%d ms");
+            if (collection.enabled && collection.mode == Mode::replay) {
+                changed |= slider_int("Replay length", &collection.replay_seconds, 1, 12, "%d s");
+                ImGui::TextWrapped("%zu frames in memory. Use Ctrl+Alt+C to play them.", stats.replay_frames);
+                ImGui::BeginDisabled(!stats.replay_frames);
+                if (ImGui::Button("Play instant replay"))
+                    invoke_action(Action::capture);
+                ImGui::EndDisabled();
+            } else if (collection.enabled && collection.mode == Mode::manual) {
+                changed |= slider_int("Clip length limit", &collection.replay_seconds, 1, 12, "%d s");
+                ImGui::TextWrapped("Ctrl+Alt+C starts recording. Press again to play the clip.");
+                ImGui::BeginDisabled(!stats.running);
+                if (ImGui::Button(stats.capture_recording ? "Stop and play" :
+                                  stats.replay_frames ? "Play recorded clip" : "Record clip"))
+                    invoke_action(Action::capture);
+                ImGui::EndDisabled();
+            } else if (collection.enabled && collection.mode == Mode::hotkey) {
+                ImGui::TextWrapped("Ctrl+Alt+C saves one frame on demand.");
+                ImGui::BeginDisabled(!stats.running || stats.capture_pending);
+                if (ImGui::Button("Save next frame"))
+                    invoke_action(Action::capture);
+                ImGui::EndDisabled();
             }
             if (columns)
                 ImGui::TableNextColumn();
-            changed |= ImGui::Checkbox("Save YOLO labels with each image", &settings.collection.auto_label);
+            changed |= input_string("Output folder", collection.directory, "Images are saved as lossless PPM files.");
+            changed |= ImGui::Checkbox("Save YOLO labels with each image", &collection.auto_label);
             hover_help("Review predictions in labels/ before training.");
-            if (settings.collection.enabled && !stats.running)
+            if (collection.enabled && !stats.running)
                 status_note("Waiting for a session.");
-            if (settings.collection.enabled || stats.collected_frames)
+            if (collection.enabled || stats.collected_frames)
                 ImGui::Text("Images saved: %llu", static_cast<unsigned long long>(stats.collected_frames));
             if (!stats.collection_error.empty())
                 ImGui::TextWrapped("Capture error: %s", stats.collection_error.c_str());
@@ -2846,6 +3053,77 @@ int run_gui(const std::string& options) {
                 go_to(Page::preview);
             if (columns)
                 ImGui::EndTable();
+            if (!playback.empty()) {
+                section("Instant replay");
+                const auto origin = playback.front().frame->complete_ns;
+                const float length = float(double(playback.back().frame->complete_ns - origin) / 1e9);
+                if (replay_playing) {
+                    replay_position = std::min(replay_position + ImGui::GetIO().DeltaTime, length);
+                    replay_playing = replay_position < length;
+                }
+                ImGui::BeginDisabled(length <= 0);
+                if (ImGui::Button(replay_playing ? "Pause" : "Play")) {
+                    if (replay_position >= length)
+                        replay_position = 0;
+                    replay_playing = !replay_playing;
+                }
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::BeginDisabled(replay_save.valid());
+                if (ImGui::Button("Save replay frames")) {
+                    replay_save = std::async(std::launch::async,
+                        [clip = playback, output = collection, classes = playback_names]() mutable {
+                            const auto parent = std::filesystem::path(output.directory) / "replays";
+                            const auto id = std::to_string(receiver::random_id());
+                            const auto path = parent / id, temporary = parent / (".saving-" + id);
+                            std::filesystem::create_directories(parent);
+                            if (!std::filesystem::create_directory(temporary))
+                                throw std::runtime_error("Cannot create a replay folder");
+                            try {
+                                output.directory = temporary.string();
+                                output.enabled = true;
+                                auto frames = nlohmann::json::array();
+                                for (size_t i = 0; i < clip.size(); ++i) {
+                                    const auto name = std::to_string(i);
+                                    receiver::collect_sample(*clip[i].frame, clip[i].detections, output, name);
+                                    frames.push_back({{"image", "images/" + name + ".ppm"},
+                                                      {"offset_ns", clip[i].frame->complete_ns -
+                                                                    clip.front().frame->complete_ns}});
+                                }
+                                receiver::write_json_atomic({{"version", 1}, {"classes", classes},
+                                                             {"frames", std::move(frames)}},
+                                                            temporary / "replay.json");
+                                std::filesystem::rename(temporary, path);
+                            } catch (...) {
+                                std::error_code ignored;
+                                std::filesystem::remove_all(temporary, ignored);
+                                throw;
+                            }
+                            return path.string();
+                        });
+                }
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                if (ImGui::Button("Close replay")) {
+                    playback.clear();
+                    replay_texture.clear();
+                }
+                if (!playback.empty()) {
+                    if (ImGui::SliderFloat("Playback position", &replay_position, 0, length, "%.2f s"))
+                        replay_playing = false;
+                    const auto at = replay_position >= length ? playback.back().frame->complete_ns
+                                                             : origin + int64_t(replay_position * 1e9);
+                    const auto end = std::upper_bound(playback.begin(), playback.end(), at,
+                        [](int64_t timestamp, const receiver::Preview& image) {
+                            return timestamp < image.frame->complete_ns;
+                        });
+                    const auto& picture = end == playback.begin() ? playback.front() : *std::prev(end);
+                    replay_texture.update(*picture.frame);
+                    receiver::gui::draw_preview_image({replay_texture.id(), replay_texture.w, replay_texture.h},
+                        picture, settings, stats, playback_names, replay_simulated,
+                        {ImGui::GetContentRegionAvail().x, 310}, 2);
+                }
+            }
         }
 
         if (rendered_page == Page::profiles) {
@@ -3381,10 +3659,12 @@ int run_gui(const std::string& options) {
         }
     }
     video_preview.stop();
+    import_cancelled = true;
     app.stop();
     separate_preview.close();
     texture.clear();
     inline_texture.clear();
+    replay_texture.clear();
     gui.close();
     return smoke_exit;
 }

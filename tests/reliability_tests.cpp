@@ -35,7 +35,7 @@ void metadata_boundaries() {
     for (const auto& data :
          {test::onnx({2, 3, 320, 320}), test::onnx({1, 4, 320, 320}), test::onnx({1, 3, 320, 640}),
           test::onnx({1, 3, 0, 33}), test::onnx({1, 3, 320, 320}, {1, 10, 6}),
-          test::onnx({1, 3, 320, 320}, {1, 6, 10}, 10)})
+          test::onnx({1, 3, 320, 320}, {1, 6, 10}, 11)})
         rejects([&] { inspect_onnx(data); });
     auto original = test::onnx();
     for (size_t n = 0; n < original.size(); ++n) {

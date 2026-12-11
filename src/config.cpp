@@ -39,7 +39,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(VisualSettings, boxes, fov, conf
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(InterfaceSettings, always_on_top, model_switch,
                                                 model_switch_key, accent, stream_guard)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CollectionSettings, enabled, auto_label, interval_ms,
-                                                directory)
+                                                directory, mode, replay_seconds)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(HumanizationSettings, enabled, path, curve, duration_ms,
                                                 exponent, adaptive_distance, jitter, jitter_interval_ms,
                                                 noise, noise_period_ms, ema_enabled, ema_alpha,
@@ -112,6 +112,9 @@ void validate(const Settings& s) {
     if (s.collection.interval_ms < 100 || s.collection.interval_ms > 60000 ||
         s.collection.directory.empty() || s.collection.directory.size() > 1024)
         throw std::runtime_error("Collection needs an output directory and a 100..60000 ms interval");
+    if (s.collection.mode < CollectionMode::interval || s.collection.mode > CollectionMode::manual ||
+        s.collection.replay_seconds < 1 || s.collection.replay_seconds > 12)
+        throw std::runtime_error("Choose a valid capture mode and a replay length from 1 to 12 seconds");
     if (s.inference_fps < 0 || s.inference_fps > 1000 || s.selected_class_names.size() > 10000)
         throw std::runtime_error("Inference FPS must be 0..1000");
     if (s.version != 1)

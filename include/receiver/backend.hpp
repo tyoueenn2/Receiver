@@ -1,6 +1,7 @@
 #pragma once
 #include "control.hpp"
 #include <functional>
+#include <filesystem>
 #include <memory>
 namespace receiver {
 struct Inference {
@@ -54,5 +55,6 @@ std::string select_backend(const Settings& settings);
 std::unique_ptr<Backend> make_backend(const Settings& settings, const BackendProgress& progress = {},
                                       const BackendCancel& cancelled = {});
 std::unique_ptr<Backend> make_tensorrt_backend(const Settings&, const BackendProgress&);
+void build_fp16_engine(const Settings&, const std::filesystem::path& output, const BackendProgress& = {});
 std::unique_ptr<Backend> make_omni_backend(const Settings&, const BackendProgress&, const BackendCancel&);
 } // namespace receiver

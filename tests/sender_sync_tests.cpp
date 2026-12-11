@@ -1,7 +1,9 @@
 #include "receiver/app.hpp"
 #include "receiver/stream_rate.hpp"
+#include "receiver/receiver_stats_wire.hpp"
 #include "test_support.hpp"
 #include <algorithm>
+#include <filesystem>
 #include <iostream>
 
 using namespace receiver;
@@ -53,7 +55,14 @@ class Peer {
     int rate = -1;
     bool acknowledge_rate = false;
     bool frames = false;
+    uint64_t stats_token = 0;
+    std::optional<receiver_stats_wire::Sample> stats;
     explicit Peer(int port) : target_(address("127.0.0.1", port)) {}
+    void query_stats() {
+        stats.reset();
+        const auto query = receiver_stats_wire::encode(receiver_stats_wire::Query{session, ++stats_token});
+        CHECK(socket.send(query, target_));
+    }
     void poll(bool heartbeat = true) {
         auto now = now_ns();
         if (heartbeat && now - last_hello_ >= 20'000'000) {
@@ -70,6 +79,10 @@ class Peer {
             if (n <= 0)
                 break;
             CHECK(from == target_);
+            if (n == int(receiver_stats_wire::reply_size)) {
+                stats = receiver_stats_wire::parse_sample(Bytes(packet.data(), size_t(n)), {session, stats_token});
+                continue;
+            }
             if (n == int(stream_rate::packet_size)) {
                 const auto request = stream_rate::decode(Bytes(packet.data(), size_t(n)), session);
                 CHECK(request.has_value());
@@ -191,6 +204,77 @@ std::unique_ptr<UdpSocket> bind_test_endpoints(Settings& s) {
     if (!pi_sink)
         throw std::runtime_error("No available loopback ports for sender synchronization");
     return pi_sink;
+}
+
+void capture_and_report_stats() {
+    namespace fs = std::filesystem;
+    const auto root = fs::temp_directory_path() / ("receiver capture " + std::to_string(random_id()));
+    struct Cleanup {
+        fs::path root;
+        ~Cleanup() { std::error_code ignored; fs::remove_all(root, ignored); }
+    } cleanup{root};
+    Settings s;
+    s.model = "test.pt";
+    s.input_size = 96;
+    s.bind_ip = s.sender_ip = s.pi_ip = "127.0.0.1";
+    s.max_age_ms = 100;
+    s.collection.directory = root.string();
+    auto pi_sink = bind_test_endpoints(s);
+    Peer peer(s.frame_port);
+    peer.frames = true;
+    App app([](const Settings& profile, const BackendProgress&, const BackendCancel&) {
+        return std::make_unique<FakeBackend>(profile.input_size);
+    });
+    app.start(s);
+    until(app, "live detections", [&] { peer.poll(); return app.status().detection_frames >= 4; });
+    CHECK(!app.capture_frame() && app.instant_replay().empty() && !fs::exists(root));
+
+    peer.query_stats();
+    until(app, "Receiver stats", [&] { peer.poll(); return peer.stats.has_value(); });
+    CHECK(peer.stats->completed >= 4 && peer.stats->width == 96 && peer.stats->height == 96);
+    CHECK(peer.stats->flags & receiver_stats_wire::model_ready);
+    CHECK(peer.stats->inference_p95_us != receiver_stats_wire::unavailable);
+    peer.pump_for(350);
+    peer.query_stats();
+    until(app, "live Receiver rates", [&] { peer.poll(); return peer.stats.has_value(); });
+    CHECK(peer.stats->video_mfps && peer.stats->detection_mfps);
+
+    auto changed = app.settings();
+    changed.collection.enabled = changed.collection.auto_label = true;
+    changed.collection.mode = CollectionMode::hotkey;
+    app.configure(changed);
+    peer.pump_for(150);
+    CHECK(!fs::exists(root));
+    CHECK(app.capture_frame());
+    until(app, "a hotkey capture", [&] { peer.poll(); return app.status().collected_frames == 1; });
+    peer.pump_for(200);
+    CHECK(app.status().collected_frames == 1 && fs::is_directory(root / "labels"));
+
+    changed.collection.mode = CollectionMode::replay;
+    app.configure(changed);
+    until(app, "replay frames", [&] { peer.poll(); return app.status().replay_frames >= 5; });
+    const auto clip = app.instant_replay();
+    CHECK(clip.size() >= 5 && !app.capture_frame());
+    for (const auto& p : clip) {
+        CHECK(p.frame->pixels.size() == p.frame->header.bytes && !p.frame->cuda_pinned());
+        CHECK(p.detections.size() == 1);
+    }
+    CHECK(clip.front().frame->complete_ns < clip.back().frame->complete_ns);
+    CHECK(app.status().collected_frames == 1);
+    changed.collection.mode = CollectionMode::manual;
+    app.configure(changed);
+    peer.pump_for(180);
+    CHECK(app.status().replay_frames == 0 && !app.status().capture_recording);
+    CHECK(app.start_capture_clip());
+    until(app, "on-demand recording", [&] { peer.poll(); return app.status().replay_frames >= 3; });
+    CHECK(app.status().capture_recording && app.finish_capture_clip().size() >= 3);
+    peer.pump_for(180);
+    CHECK(app.status().replay_frames == 0 && !app.status().capture_recording);
+    CHECK(app.status().collected_frames == 1);
+    changed.collection.enabled = false;
+    app.configure(changed);
+    CHECK(app.instant_replay().empty() && app.status().replay_frames == 0);
+    app.stop();
 }
 
 void synchronization() {
@@ -436,6 +520,7 @@ int main(int argc, char** argv) {
         synchronization();
         bounded_video_drain();
         recover_from_bind_failure();
+        capture_and_report_stats();
         std::cout << test::checks << " sender synchronization checks passed\n";
         return 0;
     } catch (const std::exception& error) {
