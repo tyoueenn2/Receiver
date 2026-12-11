@@ -1065,6 +1065,7 @@ void App::pi_loop() {
     uint64_t upgrade_token = 0;
     bool last_direction = initial.direction.enabled, was_input_fresh = false;
     uint64_t flick_epoch = 0, flick_server = 0, flick_generation = 0;
+    uint64_t last_auto_flick_result = 0;
     int64_t telemetry_received = 0, flick_ready_at = 0;
     // Empty until a release has been observed in the current armed/input epoch.
     std::optional<bool> flick_button;
@@ -1270,7 +1271,10 @@ void App::pi_loop() {
                             flick_server = gate.state.server;
                             flick_generation = gate.state.motion_generation;
                         }
-                        const bool observe_flick = settings_.flick.mode != AimMode::tracking &&
+                        const auto& flick = settings_.flick;
+                        const bool button_activated = flick.mode == AimMode::silent ||
+                            (flick.mode == AimMode::flick && flick.require_button);
+                        const bool observe_flick = button_activated &&
                             stats_.armed && !stats_.model_loading && !stats_.benchmarking &&
                             !calibration_only_ && !calibration_state_.running && !epoch_changed &&
                             gate.state.ready && wire_v3;
@@ -1278,7 +1282,7 @@ void App::pi_loop() {
                             flick_button.reset();
                             flick_tap.reset();
                         } else {
-                            const bool held = gate.state.physical & (1u << (settings_.flick.button - 1));
+                            const bool held = gate.state.physical & (1u << (flick.button - 1));
                             if (now < flick_ready_at ||
                                 (move_request_ && !move_protocol::terminal(move_result_.status))) {
                                 // Record a released baseline, but discard any press while blocked.
@@ -1638,35 +1642,44 @@ void App::pi_loop() {
                 gate.state.motion_generation == move_capabilities_.generation;
             const bool steps_supported = !settings_.flick.step_px || move_capabilities_.pixel_steps();
             const bool silent = aim_mode == AimMode::silent;
+            const bool require_button = silent || settings_.flick.require_button;
             const auto buttons = move_capabilities_.buttons;
-            const bool buttons_supported = (buttons & (1u << (settings_.flick.button - 1))) &&
+            const bool buttons_supported = (!require_button || (buttons & (1u << (settings_.flick.button - 1)))) &&
                                            (!silent || (buttons & 1));
             stats_.status = !stats_.error.empty() ? "Error - stop and restart"
                             : !stats_.armed       ? "Disarmed"
                             : !sender_ok          ? "Waiting for fresh capture"
-                            : !input_ok           ? "Waiting for fresh mouse input"
+                            : !input_ok           ? "Waiting for fresh mouse telemetry"
                             : !supported          ? "Waiting for a Pi with timed flick support"
                             : !steps_supported    ? "Waiting for a Pi with flick step support"
                             : !buttons_supported  ? "Select a flick button supported by the Pi mouse"
                             : now < flick_ready_at ? "Flick cooldown"
-                                                    : "Armed - tap the flick button";
-            if (flick_tap != epoch_ || !stats_.armed || !sender_ok || !input_ok || !supported || !steps_supported ||
-                !buttons_supported || have_error || proxy_error || protocol_error || gate.state.physical ||
-                now < flick_ready_at)
+                            : require_button      ? "Armed - tap the flick button"
+                                                  : "Armed - waiting for a target";
+            if ((require_button && flick_tap != epoch_) || !stats_.armed || calibration_only_ ||
+                stats_.model_loading || stats_.benchmarking || !sender_ok || !input_ok || !supported ||
+                !steps_supported || !buttons_supported || have_error || proxy_error || protocol_error ||
+                gate.state.physical || now < flick_ready_at)
                 continue;
             const auto max_age_ns = int64_t(settings_.max_age_ms) * 1'000'000;
             const auto deadline = result_ && result_->deadline && result_->epoch == epoch_
                 ? std::min(result_->deadline, result_->frame->first_ns + max_age_ns) : 0;
             if (now >= deadline) {
-                stats_.flick_status = "No fresh detection at activation";
+                if (require_button)
+                    stats_.flick_status = "No fresh detection at activation";
                 continue;
             }
             const auto& r = *result_;
+            if (!require_button && r.id == last_auto_flick_result)
+                continue;
             const auto& h = r.frame->header;
             const auto target = controller.update(r.detections, h.width, h.height, settings_, gate.state,
                                                   now, {}, h.capture_ns, r.colors.get(), true);
             if (!target.target) {
-                stats_.flick_status = "No eligible target";
+                if (require_button)
+                    stats_.flick_status = "No eligible target";
+                else
+                    last_auto_flick_result = r.id;
                 continue;
             }
             // The telemetry snapshot was taken before we received it. This is a conservative
@@ -1685,6 +1698,8 @@ void App::pi_loop() {
                 submit_target_locked(r, target, silent ? 1 : 0,
                                      silent && settings_.flick.verified_target, now,
                                      gate.state.sample_ns + remaining);
+                if (!require_button)
+                    last_auto_flick_result = r.id;
                 flick_ready_at = now + int64_t(settings_.flick.cooldown_ms) * 1'000'000;
                 stats_.flick_status = "Submitting";
                 if (preview_.frame && preview_.frame->header.sequence == h.sequence)
