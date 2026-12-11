@@ -217,6 +217,9 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME receiver_abcurves_idle_pipeline COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/abcurves_integration_test.py" $<TARGET_FILE:receiver_headless> --idle)
     set_tests_properties(receiver_abcurves_idle_pipeline PROPERTIES TIMEOUT 30 RESOURCE_LOCK receiver_loopback LABELS integration)
+    add_test(NAME receiver_guidance_pipeline COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/guidance_integration_test.py" $<TARGET_FILE:receiver_headless>)
+    set_tests_properties(receiver_guidance_pipeline PROPERTIES TIMEOUT 20 RESOURCE_LOCK receiver_loopback LABELS integration)
     add_test(NAME receiver_calibration_pipeline COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/calibration_integration_test.py" $<TARGET_FILE:receiver_calibration_runner>)
     set_tests_properties(receiver_calibration_pipeline PROPERTIES TIMEOUT 160 RESOURCE_LOCK receiver_loopback LABELS integration)
     add_test(NAME receiver_flick_pipeline COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/flick_integration_test.py" $<TARGET_FILE:receiver_scenario_runner>)

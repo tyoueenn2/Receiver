@@ -2385,7 +2385,7 @@ int run_gui(const std::string& options) {
             changed |= slider_float("Horizontal sensitivity", &settings.gain_x, 0, 2, "%.2f");
             changed |= slider_float("Vertical sensitivity", &settings.gain_y, 0, 2, "%.2f");
             section("Smoothing");
-            ImGui::BeginDisabled(h.uses_minimum_jerk());
+            ImGui::BeginDisabled(h.uses_minimum_jerk() || h.uses_guidance());
             int smoothing = h.ema_enabled ? 2 : settings.smoothing_ms > 0 ? 1 : 0;
             if (combo("Smoothing method", &smoothing,
                       "None\0Time-based\0Exponential moving average (EMA)\0")) {
@@ -2398,6 +2398,8 @@ int run_gui(const std::string& options) {
             }
             if (h.uses_minimum_jerk())
                 hover_help("Minimum jerk uses Planning horizon under Movement path.");
+            else if (h.uses_guidance())
+                hover_help("Guidance and hold controls its own smoothing.");
             if (smoothing == 1)
                 changed |= slider_float("Smoothing time", &settings.smoothing_ms, 1, 100, "%.0f ms",
                                         "Longer times smooth more and react more slowly.");
@@ -2522,7 +2524,8 @@ int run_gui(const std::string& options) {
             ImGui::BeginDisabled(!h.enabled);
             changed |= combo("Path style", &h.path,
                              "Straight\0Curved (Bezier)\0Gradual acceleration\0Slower near the "
-                             "target\0Smooth random variation\0ABCurves\0ABCurves (additive)\0Minimum jerk\0");
+                             "target\0Smooth random variation\0ABCurves\0ABCurves (additive)\0Minimum jerk\0"
+                             "Guidance and hold\0");
             hover_help(h.path == receiver::HumanizationSettings::abcurves_path
                            ? "Requires ABCurves 2 and Pi two-radius steering."
                        : h.path == receiver::HumanizationSettings::abcurves_trajectory_path
@@ -2562,6 +2565,15 @@ int run_gui(const std::string& options) {
                                         receiver::HumanizationSettings::minimum_jerk_min_ms,
                                         receiver::HumanizationSettings::minimum_jerk_max_ms, "%.0f ms",
                                         "Plan from current motion on each new frame. Shorter horizons respond faster.");
+            } else if (h.path == receiver::HumanizationSettings::guidance_path) {
+                changed |= slider_int("Approach strength", &h.approach_strength, 0, mouse_guidance::max_approach,
+                                      "%d%%", "Gently guide your movement when it would pass beside the target.");
+                changed |= slider_int("Hold strength", &h.hold_strength, 0, mouse_guidance::max_hold, "%d%%",
+                                      "Reduce outward movement near the aim point.");
+                ImGui::TextWrapped("Keeps correcting a fresh target when your mouse is still. Pull away to take "
+                                   "over, then reactivate to resume.");
+                if (!stats.movement_status.empty())
+                    ImGui::TextWrapped("%s", stats.movement_status.c_str());
             } else if (ImGui::CollapsingHeader("Random jitter")) {
                 changed |= slider_float("Jitter amount", &h.jitter, 0, 20, "%.1f counts");
                 changed |= slider_float("Jitter interval", &h.jitter_interval_ms, 8, 250, "%.0f ms");
@@ -2569,13 +2581,15 @@ int run_gui(const std::string& options) {
             ImGui::EndDisabled();
             section("Direction-based aim assist");
             const bool additive = h.uses_abcurves_trajectory();
-            ImGui::BeginDisabled(settings.mouse_backend == 2 || additive);
+            const bool guided = h.uses_guidance();
+            ImGui::BeginDisabled(settings.mouse_backend == 2 || additive || guided);
             changed |= ImGui::Checkbox("Adapt to my mouse direction", &d.enabled);
-            hover_help(additive ? "ABCurves (additive) already uses physical mouse movement."
+            hover_help(guided ? "Guidance and hold has its own approach and hold controls."
+                       : additive ? "ABCurves (additive) already uses physical mouse movement."
                        : settings.mouse_backend == 2 ? "Requires physical motion readings. MAKCU reports buttons only."
                                                     : "Adjust correction strength using your mouse movement.");
             ImGui::EndDisabled();
-            if (d.enabled && !additive) {
+            if (d.enabled && !additive && !guided) {
                 changed |= combo("Assistance behavior", &d.mode,
                                  "Stronger when moving away\0Stronger when moving toward\0Different strength "
                                  "for left and right\0");

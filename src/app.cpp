@@ -1117,7 +1117,9 @@ void App::pi_loop() {
     uint64_t token = random_id(), last_result = 0, last_epoch = 0, sent_revision = 0;
     uint32_t sequence = uint32_t(random_id());
     int64_t renewal = 0, last_snapshot = 0, last_capability = 0;
-    std::array<uint64_t, 3> capability_tokens{};
+    std::array<uint64_t, size_t(move_protocol::Feature::guidance) + 1> capability_tokens{};
+    std::optional<move_protocol::Capabilities> guidance_capabilities;
+    int64_t guidance_capabilities_at = 0;
     bool have_sent_revision = false;
     std::unique_ptr<LocalMouse> local_mouse;
     std::unique_ptr<MakcuMouse> makcu_mouse;
@@ -1156,6 +1158,9 @@ void App::pi_loop() {
     double curve_residual_x = 0, curve_residual_y = 0;
     std::optional<mouse_history::Reply> curve_history;
     std::optional<mouse_history::Steering> steering_sent;
+    std::optional<mouse_guidance::Plan> guidance_sent;
+    uint64_t guidance_engagement = 0;
+    bool guidance_held = false;
     struct CurveTangent {
         uint64_t through_ms;
         std::array<int, 2> direction;
@@ -1182,10 +1187,22 @@ void App::pi_loop() {
         curve_residual_x = curve_residual_y = 0;
         inner_tangent.reset();
     };
+    auto reset_guidance = [&] {
+        if (guidance_sent) {
+            mouse_guidance::Plan cancel;
+            cancel.session = client;
+            cancel.token = ++token;
+            cancel.epoch = guidance_sent->epoch;
+            cancel.generation = guidance_sent->generation;
+            socket.send(mouse_guidance::packet(cancel), pi);
+            guidance_sent.reset();
+        }
+    };
     auto reset_controller = [&] {
         stats_.reacquiring_target = false;
         controller.reset();
         reset_curve();
+        reset_guidance();
     };
     AutoTrigger trigger;
     uint64_t auto_command = 0;
@@ -1228,6 +1245,7 @@ void App::pi_loop() {
         auto loop_start = now_ns();
         if (stop_ && !shutdown_deadline) {
             reset_curve();
+            reset_guidance();
             shutdown_deadline = loop_start + 100'000'000;
         }
         if (shutdown_deadline && loop_start >= shutdown_deadline)
@@ -1250,7 +1268,7 @@ void App::pi_loop() {
             arm(false);
 #endif
         if (pi_udp) {
-            bool want_capabilities, want_flick, want_steps, have_flick, have_steps;
+            bool want_capabilities, want_flick, want_steps, have_flick, have_steps, want_guidance;
             {
                 std::lock_guard lock(mutex_);
                 want_flick = settings_.flick.mode != AimMode::tracking;
@@ -1260,19 +1278,25 @@ void App::pi_loop() {
                 have_steps = caps_fresh && move_capabilities_.pixel_steps();
                 want_capabilities = calibration_state_.running || settings_.return_action.enabled ||
                                     settings_.calibration.verified || calibration_only_ || want_flick;
+                want_guidance = gate.state.kind == Telemetry::Kind::upt3 && !want_flick &&
+                                !calibration_only_ && !settings_.return_action.enabled &&
+                                settings_.humanization.uses_guidance();
             }
-            if (want_capabilities && !shutdown_deadline && now - last_capability >= 100'000'000) {
+            if ((want_capabilities || want_guidance) && !shutdown_deadline &&
+                now - last_capability >= 100'000'000) {
                 using move_protocol::Feature;
                 auto request_capability = [&](Feature feature) {
                     capability_tokens[size_t(feature)] = ++token;
                     socket.send(move_protocol::query(client, token, feature), pi);
                 };
-                if (!want_flick || !have_flick)
+                if (want_capabilities && (!want_flick || !have_flick))
                     request_capability(Feature::move);
                 if (want_flick && (!want_steps || !have_steps))
                     request_capability(Feature::flick);
                 if (want_steps)
                     request_capability(Feature::pixel_steps);
+                if (want_guidance)
+                    request_capability(Feature::guidance);
                 last_capability = now;
             }
             bool need_motion;
@@ -1467,12 +1491,17 @@ void App::pi_loop() {
                 if (move_protocol::parse_capabilities(bytes.data(), size_t(n), caps) &&
                     caps.session == client &&
                     caps.token == capability_tokens[size_t(caps.feature)]) {
-                    std::lock_guard lock(mutex_);
-                    if (caps.epoch == move_capabilities_.epoch && caps.generation == move_capabilities_.generation)
-                        caps.feature = std::max(caps.feature, move_capabilities_.feature);
-                    move_capabilities_ = caps;
-                    capabilities_at_ = now;
-                    cv_.notify_all();
+                    if (caps.feature == move_protocol::Feature::guidance) {
+                        guidance_capabilities = caps;
+                        guidance_capabilities_at = now;
+                    } else {
+                        std::lock_guard lock(mutex_);
+                        if (caps.epoch == move_capabilities_.epoch && caps.generation == move_capabilities_.generation)
+                            caps.feature = std::max(caps.feature, move_capabilities_.feature);
+                        move_capabilities_ = caps;
+                        capabilities_at_ = now;
+                        cv_.notify_all();
+                    }
                 }
             } else if (n == int(move_protocol::ack_size) && !std::memcmp(bytes.data(), "UPR1", 4)) {
                 move_protocol::Ack a;
@@ -1724,8 +1753,17 @@ void App::pi_loop() {
         const auto aim_mode = settings_.flick.mode;
         const bool use_curve = aim_mode == AimMode::tracking && !calibration_only_ &&
                                !settings_.return_action.enabled && settings_.humanization.uses_abcurves();
+        const bool use_guidance = aim_mode == AimMode::tracking && !calibration_only_ &&
+                                  !settings_.return_action.enabled && settings_.humanization.uses_guidance();
+        const bool guidance_ready = pi_udp && gate.state.kind == Telemetry::Kind::upt3 &&
+                                    gate.state.sample_ns &&
+                                    guidance_capabilities && guidance_capabilities->ready &&
+                                    now - guidance_capabilities_at < 500'000'000 &&
+                                    guidance_capabilities->epoch == gate.state.server &&
+                                    guidance_capabilities->generation == gate.state.motion_generation;
         const bool use_trajectory = use_curve && settings_.humanization.uses_abcurves_trajectory();
-        const bool motion_ok = use_trajectory || !settings_.direction.enabled || stats_.motion_available;
+        const bool motion_ok = use_trajectory || use_guidance || !settings_.direction.enabled ||
+                               stats_.motion_available;
         const bool use_hand_history = use_curve && pi_udp;
         if (use_hand_history && !curve_worker)
             curve_worker = std::make_unique<AbcurvesWorker>([this] { control_wake_.notify(); });
@@ -1747,9 +1785,20 @@ void App::pi_loop() {
                                  : !curve_state.ready         ? "Loading ABCurves"
                                  : !have_history              ? "Waiting for Pi physical report history"
                                                               : "ABCurves ready";
+        if (use_guidance)
+            stats_.movement_status = !pi_udp       ? "Guidance and hold requires the Pi UDP mouse backend"
+                                     : guidance_ready ? "Guidance and hold ready"
+                                                      : "Waiting for Pi USB proxy with guidance support";
+        if (!use_guidance || !stats_.armed || input_ok) {
+            const bool held = use_guidance && stats_.armed && activation_held(gate.state.physical, settings_);
+            if (held && !guidance_held)
+                guidance_engagement = ++token;
+            guidance_held = held;
+        }
         bool active = aim_mode == AimMode::tracking && !exclusive && !calibration_only_ && stats_.armed &&
                       !stats_.model_loading && !stats_.benchmarking && !proxy_error && sender_ok && input_ok &&
-                      motion_ok && cursor_ok && activation_held(gate.state.physical, settings_);
+                      motion_ok && cursor_ok && (!use_guidance || guidance_ready) &&
+                      activation_held(gate.state.physical, settings_);
         if (active && can_request_history) {
             if (now >= history_due) {
                 const auto query_token = ++token;
@@ -1865,6 +1914,7 @@ void App::pi_loop() {
                         : !input_ok     ? (makcu_mouse ? "Waiting for MAKCU serial response"
                                                        : "Waiting for fresh mouse input")
                         : !stats_.armed ? "Disarmed"
+                        : use_guidance && !guidance_ready ? stats_.movement_status
                         : !motion_ok    ? "Waiting for cumulative physical motion telemetry (UPT3 required)"
                         : !cursor_ok    ? "Paused - local cursor is visible"
                         : !active       ? "Armed - hold activation button"
@@ -2113,6 +2163,7 @@ void App::pi_loop() {
             preview_.correction = correction;
         if (!correction.target) {
             reset_curve();
+            reset_guidance();
             cancel_auto_trigger();
             stats_.status = correction.reacquiring ? "Active - looking for the current target" : "Active - no target";
             continue;
@@ -2165,6 +2216,40 @@ void App::pi_loop() {
                 stats_.trigger_status = "Waiting for button or pending click";
         } else
             cancel_auto_trigger();
+        if (use_guidance) {
+            const auto sent_at = now_ns();
+            const auto remaining = std::min({r.deadline - sent_at,
+                                             r.frame->first_ns + int64_t(settings_.max_age_ms) * 1'000'000 - sent_at,
+                                             int64_t(mouse_guidance::lifetime_ns)});
+            if (!correction.guidance || remaining <= 0 || !input_fresh(sent_at)) {
+                reset_guidance();
+                continue;
+            }
+            mouse_guidance::Plan plan;
+            plan.session = client;
+            plan.token = ++token;
+            plan.epoch = gate.state.server;
+            plan.generation = gate.state.motion_generation;
+            plan.engagement = guidance_engagement;
+            // The Pi sample preceded its receipt here. Translating from that pair keeps the deadline conservative.
+            const auto offset = uint64_t(sent_at - telemetry_received + remaining);
+            if (gate.state.sample_ns > UINT64_MAX - offset) {
+                reset_guidance();
+                continue;
+            }
+            plan.expires_ns = gate.state.sample_ns + offset;
+            if (!settings_.constant_tracking) {
+                plan.activation = uint8_t(1u << (settings_.activation_button - 1));
+                if (settings_.secondary_button)
+                    plan.activation |= uint8_t(1u << (settings_.secondary_button - 1));
+            }
+            plan.advice = *correction.guidance;
+            if (socket.send(mouse_guidance::packet(plan), pi)) {
+                guidance_sent = plan;
+                stats_.status = "Active - Guidance and hold";
+            }
+            continue;
+        }
         if (!use_curve) {
             submit_correction(correction.dx, correction.dy, r.deadline, r.frame->first_ns);
             continue;

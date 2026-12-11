@@ -78,9 +78,51 @@ void check_minimum_jerk() {
     CHECK(moved > 0);
 }
 
+void check_guidance() {
+    Settings settings;
+    auto& h = settings.humanization;
+    h.enabled = true;
+    h.path = HumanizationSettings::guidance_path;
+    settings.direction.enabled = true;
+    settings.direction.slow_strength = 0;
+    Telemetry limits;
+    limits.xmin = limits.ymin = -127;
+    limits.xmax = limits.ymax = 127;
+    Controller controller;
+    const auto collect = [&](int error) {
+        int movement = 0;
+        controller.reset();
+        for (int i = 0; i <= 75; ++i) {
+            const std::vector<Detection> detections{{float(150 + error), 150, 20, 20, .9f, 0}};
+            const auto c = controller.update(detections, 320, 320, settings, limits,
+                                             1'000'000'000ll + 13'333'333ll * i);
+            CHECK(c.guidance && !c.dx && !c.dy);
+            CHECK(c.guidance->approach == h.approach_strength);
+            CHECK(c.guidance->hold == (error > 10 ? 0 : h.hold_strength));
+            CHECK(c.guidance->idle_x >= 0 && c.guidance->idle_x <= mouse_guidance::max_idle_step);
+            CHECK(!c.guidance->idle_y);
+            movement += c.guidance->idle_x;
+        }
+        return movement;
+    };
+    const int far = collect(40);
+    const int near = collect(3);
+    CHECK(far > 0 && near > 0 && collect(0) == 0);
+    h.approach_strength = 20;
+    CHECK(collect(40) > far && collect(3) == near);
+    h.approach_strength = 0;
+    CHECK(collect(40) == 0 && collect(3) == near);
+    h.hold_strength = 40;
+    CHECK(collect(3) > near);
+    h.hold_strength = 0;
+    const auto off = controller.update({{190, 150, 20, 20, .9f, 0}}, 320, 320, settings, limits, 2'050'000'000);
+    CHECK(off.target && !off.guidance && !off.dx && !off.dy);
+}
+
 int main() {
     try {
         check_minimum_jerk();
+        check_guidance();
         mouse_history::Trace hand{};
         CHECK(!abcurves_aligned(hand, 100, 0, 5));
         std::fill(hand.end() - 4, hand.end(), std::array<int, 2>{100, 0});
@@ -290,6 +332,7 @@ int main() {
         loaded = load_settings(file.string());
         CHECK(loaded.humanization.abcurves_range_px == 10 && loaded.humanization.abcurves_inner_px == 9);
         CHECK(loaded.humanization.minimum_jerk_ms == 140);
+        CHECK(loaded.humanization.approach_strength == 10 && loaded.humanization.hold_strength == 20);
         auto minimum_jerk = loaded;
         minimum_jerk.humanization.enabled = true;
         minimum_jerk.humanization.path = HumanizationSettings::minimum_jerk_path;
@@ -297,6 +340,13 @@ int main() {
         save_settings(minimum_jerk, file.string());
         loaded = load_settings(file.string());
         CHECK(loaded.humanization.uses_minimum_jerk() && loaded.humanization.minimum_jerk_ms == 180);
+        loaded.humanization.path = HumanizationSettings::guidance_path;
+        loaded.humanization.approach_strength = 17;
+        loaded.humanization.hold_strength = 32;
+        save_settings(loaded, file.string());
+        loaded = load_settings(file.string());
+        CHECK(loaded.humanization.uses_guidance() && loaded.humanization.approach_strength == 17 &&
+              loaded.humanization.hold_strength == 32);
         std::filesystem::remove(file);
         s.direction.slow_speed = 0;
         bool invalid = false;

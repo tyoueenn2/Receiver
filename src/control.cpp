@@ -485,12 +485,55 @@ Correction Controller::update(const std::vector<Detection>& ds, int width, int h
         }
     }
     double ex = x - rx, ey = y - ry;
+    const auto& h = s.humanization;
+    if (h.uses_guidance()) {
+        const double distance = std::hypot(ex, ey);
+        const double radius = std::clamp(.25 * std::min(best->w, best->h), 3., 18.);
+        const double t = std::clamp((distance - radius) / radius, 0., 1.);
+        const double hold = 1 - t * t * (3 - 2 * t);
+        const double strength = (h.approach_strength * (1 - hold) + h.hold_strength * hold) / 100;
+        const double cx = ex * s.gain_x, cy = ey * s.gain_y;
+        const double counts = std::hypot(cx, cy);
+        Correction correction{0, 0, *best, x, y, strength};
+        last_ = now;
+        if (!h.approach_strength && !h.hold_strength)
+            return correction;
+        mouse_guidance::Advice advice;
+        advice.approach = uint8_t(h.approach_strength);
+        advice.hold = uint8_t(std::round(h.hold_strength * hold));
+        advice.cone_sin = uint16_t(std::clamp(std::round(mouse_guidance::cone_scale * radius /
+                                                          std::max(radius, distance)),
+                                               1., double(mouse_guidance::cone_scale)));
+        if (counts > 0) {
+            advice.x = int(std::round(mouse_guidance::direction_scale * cx / counts));
+            advice.y = int(std::round(mouse_guidance::direction_scale * cy / counts));
+        }
+        // Meter a small targetward step from each fresh observation, even with a still hand.
+        if (distance > s.deadzone && counts > 0 && strength > 0) {
+            const double step = std::min(100., 60 * counts) * strength * std::clamp(elapsed, 0., .03);
+            const int cap = std::min(s.max_step, mouse_guidance::max_idle_step);
+            auto take_step = [&](double error, double& residual, int low, int high) {
+                const int reachable = int(std::min(double(cap), std::ceil(std::abs(error))));
+                const double amount = accumulated_step(step * error / counts, residual,
+                                                       std::max(error < 0 ? -reachable : 0, low),
+                                                       std::min(error > 0 ? reachable : 0, high));
+                const int whole = int(amount);
+                residual = amount - whole;
+                return whole;
+            };
+            advice.idle_x = take_step(cx, residual_x_, limits.xmin, limits.xmax);
+            advice.idle_y = take_step(cy, residual_y_, limits.ymin, limits.ymax);
+        } else {
+            residual_x_ = residual_y_ = 0;
+        }
+        correction.guidance = advice;
+        return correction;
+    }
     if (std::hypot(ex, ey) <= s.deadzone) {
         ex = ey = 0;
         residual_x_ = residual_y_ = smooth_x_ = smooth_y_ = 0;
     }
     double vx = ex * s.gain_x, vy = ey * s.gain_y;
-    const auto& h = s.humanization;
     const bool minimum_jerk = h.uses_minimum_jerk();
     double distance = std::hypot(ex, ey);
     if (h.enabled && !minimum_jerk && !h.uses_abcurves() && distance > s.deadzone) {

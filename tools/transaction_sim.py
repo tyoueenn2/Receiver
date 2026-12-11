@@ -16,6 +16,7 @@ class MoveSimulator:
         self.minimum_settle_s = 0
         self.flick_supported = True
         self.pixel_steps_supported = True
+        self.guidance_supported = False
         self.outward_steps = []
         self.drop_flick_executes = 0
 
@@ -36,9 +37,11 @@ class MoveSimulator:
     def handle(self, data, source, epoch, generation, physical, persistent, ready):
         if len(data) == 24 and data[:4] == b'UPQ1':
             feature = data[5]
-            if data[4] != 1 or data[6:8] != b'\0\0' or feature not in (0, 1, 2):
+            if data[4] != 1 or data[6:8] != b'\0\0' or feature not in (0, 1, 2, 3):
                 return True
-            if (feature and not self.flick_supported) or (feature == 2 and not self.pixel_steps_supported):
+            if ((feature in (1, 2) and not self.flick_supported) or
+                    (feature == 2 and not self.pixel_steps_supported) or
+                    (feature == 3 and not self.guidance_supported)):
                 return True
             session, token = struct.unpack_from('!QQ', data, 8)
             if session and token:
