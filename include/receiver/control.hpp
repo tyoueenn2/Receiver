@@ -1,6 +1,7 @@
 #pragma once
 #include "protocol.hpp"
 #include "calibration.hpp"
+#include "mouse_guidance_protocol.hpp"
 #include <optional>
 #include <string>
 #include <vector>
@@ -18,6 +19,7 @@ struct HumanizationSettings {
     static constexpr int abcurves_path = 5;
     static constexpr int abcurves_trajectory_path = 6;
     static constexpr int minimum_jerk_path = 7;
+    static constexpr int guidance_path = 8;
     static constexpr float minimum_jerk_min_ms = 60, minimum_jerk_max_ms = 300;
     bool enabled = false;
     int path = 0;
@@ -27,6 +29,7 @@ struct HumanizationSettings {
     float ema_alpha = .5f;
     float abcurves_range_px = 50, abcurves_inner_px = 15, abcurves_angle_deg = 30;
     float minimum_jerk_ms = 140;
+    int approach_strength = 10, hold_strength = 20;
     bool uses_abcurves() const {
         return enabled && (path == abcurves_path || path == abcurves_trajectory_path);
     }
@@ -35,6 +38,9 @@ struct HumanizationSettings {
     }
     bool uses_minimum_jerk() const {
         return enabled && path == minimum_jerk_path;
+    }
+    bool uses_guidance() const {
+        return enabled && path == guidance_path;
     }
 };
 struct TrackingSettings {
@@ -184,6 +190,7 @@ struct Correction {
     double strength = 0;
     std::optional<CurveTarget> curve_target = {};
     bool reacquiring = false;
+    std::optional<mouse_guidance::Advice> guidance = {};
 };
 class Controller {
     struct Track {

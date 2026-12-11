@@ -787,6 +787,7 @@ Shaping operates on each current correction. No future path points are queued.
 | Adaptive | Reduce strength near the selected point, reaching full strength at the configured approach distance. |
 | Smooth noise | Interpolate bounded random variation perpendicular to the correction. |
 | Minimum jerk | Replan a smooth correction toward the current aim point on each fresh result. |
+| Guidance and hold | Add small targetward corrections and soften outward hand movement near the aim point. |
 
 Small random variations add bounded jitter at a selectable interval. Noise
 and jitter fade inside 20 capture pixels and stop in the dead zone. See
@@ -806,6 +807,23 @@ The path uses the existing activation, search radius, dead zone, device limits,
 and maximum correction controls. Target changes, stale results and release clear
 the motion state. The headless equivalent is
 `"humanization": {"enabled": true, "path": 7, "minimum_jerk_ms": 140}`.
+
+### Guidance and hold
+
+With an updated Pi USB proxy, open **Movement → Customize movement path →
+Path style → Guidance and hold**. **Approach strength** defaults to 10%
+and accepts 0–25%. It adds a small targetward component when your hand is
+moving roughly toward the target but would pass beside it. **Hold strength**
+defaults to 20% and accepts 0–40%. It softens outward movement near the aim
+point. Both settings also control the small corrections made when your mouse
+is still, and each can be set to zero.
+
+The Pi gives physical movement priority and stops assisting when you
+deliberately pull away. Release and hold the activation button again to resume.
+In Continuous mode, disarm and re-arm. Idle corrections pause inside the
+configured dead zone. Guidance expires when the capture or device data goes stale.
+The headless equivalent is
+`"humanization": {"enabled": true, "path": 8, "approach_strength": 10, "hold_strength": 20}`.
 
 ### Direction-based assistance
 

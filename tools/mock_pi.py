@@ -23,6 +23,7 @@ class MockPi:
         self.endpoint_poll_us = 1000
         self.history_enabled = False
         self.steering_events = []
+        self.guidance_events = []
         self.motion_x = self.motion_y = 0.0
         self.motion_generation = 1
         self.commands, self.transitions = [], []
@@ -120,6 +121,14 @@ class MockPi:
                             client == candidate and epoch == self.session and generation == self.motion_generation):
                         self.steering_events.append(dict(angle=angle, mode=mode, sample=sample, expires=expires,
                                                          aim=(ax, ay), tangent=(tx, ty)))
+                elif len(data) == 64 and data[:4] == b'UPG1':
+                    _, version, mask, approach, hold, candidate, _, epoch, generation, engagement, expiry, \
+                        x, y, cone, dx, dy = struct.unpack('!4s4B6QhhHbb', data)
+                    if (version == 1 and subscriber == source and telemetry_version == 3 and client == candidate
+                            and epoch == self.session and generation == self.motion_generation):
+                        self.guidance_events.append(dict(mask=mask, approach=approach, hold=hold,
+                                                         engagement=engagement, remaining=expiry-time.perf_counter_ns(),
+                                                         direction=(x, y), cone=cone, step=(dx, dy)))
                 elif len(data) == MOVE.size and data[:4] == b'UPX1':
                     _, move_sequence, dx, dy, wheel, pan, buttons, reserved = MOVE.unpack(data)
                     if owner is not None and owner != source:
