@@ -30,6 +30,34 @@ static void checked(cudaError_t e) {
     if (e != cudaSuccess)
         throw std::runtime_error(std::string("CUDA: ") + cudaGetErrorString(e));
 }
+static bool float_tensor(const nvinfer1::ITensor* tensor) {
+    return tensor && (tensor->getType() == nvinfer1::DataType::kFLOAT ||
+                      tensor->getType() == nvinfer1::DataType::kHALF);
+}
+static void require_fp16(nvinfer1::INetworkDefinition& network, nvinfer1::IBuilderConfig& config) {
+    using namespace nvinfer1;
+    config.clearFlag(BuilderFlag::kTF32);
+    config.setFlag(BuilderFlag::kOBEY_PRECISION_CONSTRAINTS);
+    network.getInput(0)->setType(DataType::kHALF);
+    network.getOutput(0)->setType(DataType::kHALF);
+    for (int i = 0; i < network.getNbLayers(); ++i) {
+        auto* layer = network.getLayer(i);
+        const auto type = layer->getType();
+        if (type == LayerType::kCAST || type == LayerType::kCONSTANT || type == LayerType::kSHAPE)
+            continue;
+        bool floating = false;
+        for (int j = 0; j < layer->getNbInputs(); ++j)
+            if (auto* input = layer->getInput(j); float_tensor(input) && !input->isShapeTensor())
+                floating = true;
+        for (int j = 0; j < layer->getNbOutputs(); ++j)
+            if (auto* output = layer->getOutput(j); float_tensor(output) && !output->isShapeTensor()) {
+                floating = true;
+                layer->setOutputType(j, DataType::kHALF);
+            }
+        if (floating)
+            layer->setPrecision(DataType::kHALF);
+    }
+}
 class Log final : public nvinfer1::ILogger {
     std::mutex mutex_;
     std::string error_;
@@ -216,9 +244,10 @@ class TrtBackend final : public Backend, private InferencePipeline {
     }
 
   public:
-    explicit TrtBackend(const Settings& s, const BackendProgress& progress) {
+    explicit TrtBackend(const Settings& s, const BackendProgress& progress,
+                        const std::filesystem::path& export_engine = {}) {
         try {
-            initialize(s, progress);
+            initialize(s, progress, export_engine);
         } catch (...) {
             cleanup();
             throw;
@@ -263,7 +292,8 @@ class TrtBackend final : public Backend, private InferencePipeline {
         checked(cudaMemGetInfo(&free, &total));
         return {free, total};
     }
-    void initialize(const Settings& s, const BackendProgress& progress) {
+    void initialize(const Settings& s, const BackendProgress& progress,
+                    const std::filesystem::path& export_engine) {
         auto report = [&](const std::string& message) {
             if (progress)
                 progress(message);
@@ -282,6 +312,8 @@ class TrtBackend final : public Backend, private InferencePipeline {
         std::transform(extension.begin(), extension.end(), extension.begin(),
                        [](unsigned char c) { return char(std::tolower(c)); });
         const bool direct_engine = extension == ".engine";
+        if (!export_engine.empty() && extension != ".onnx")
+            throw std::runtime_error("Building an engine requires an ONNX model");
         const auto metadata = s.metadata.empty() ? s.model + ".json" : s.metadata;
         std::ifstream mf(metadata);
         if (!mf && !s.metadata.empty())
@@ -341,9 +373,11 @@ class TrtBackend final : public Backend, private InferencePipeline {
                               std::to_string(NV_TENSORRT_VERSION) + ":" + std::to_string(driver) + ":" +
                               std::to_string(runtime_version) + ":fp16-v1:" + std::to_string(classes_);
             auto cache_key = sha256(Bytes(reinterpret_cast<const uint8_t*>(key.data()), key.size()));
-            std::filesystem::create_directories("cache");
-            auto cache = std::filesystem::path("cache") / (cache_key + ".engine");
-            if (std::filesystem::exists(cache)) {
+            const auto cache = export_engine.empty() ? std::filesystem::path("cache") / (cache_key + ".engine")
+                                                     : export_engine;
+            if (export_engine.empty())
+                std::filesystem::create_directories(cache.parent_path());
+            if (export_engine.empty() && std::filesystem::exists(cache)) {
                 report("TensorRT: loading cached engine");
                 auto data = read_file(cache);
                 engine_.reset(runtime_->deserializeCudaEngine(data.data(), data.size()));
@@ -370,14 +404,17 @@ class TrtBackend final : public Backend, private InferencePipeline {
                 if (dims.nbDims != 4 || (dims.d[0] != 1 && dims.d[0] != -1) || dims.d[1] != 3 ||
                     (dims.d[2] != -1 && dims.d[2] != size_) || (dims.d[3] != -1 && dims.d[3] != size_) ||
                     out.nbDims != 3 || (out.d[1] != 4 + classes_ && out.d[1] != -1) ||
-                    input->getType() != nvinfer1::DataType::kFLOAT ||
-                    network->getOutput(0)->getType() != nvinfer1::DataType::kFLOAT)
+                    !float_tensor(input) || !float_tensor(network->getOutput(0)))
                     throw std::runtime_error(
-                        "Expected float32 [1,3,H,W] and [1,4+classes,N]; fixed model size "
+                        "Expected FP16 or FP32 [1,3,H,W] and [1,4+classes,N]; fixed model size "
                         "must match selected input");
                 std::unique_ptr<nvinfer1::IBuilderConfig> config(builder->createBuilderConfig());
+                if (!config)
+                    throw std::runtime_error("Cannot create TensorRT build configuration");
                 config->setMemoryPoolLimit(nvinfer1::MemoryPoolType::kWORKSPACE, 1024ull * 1024 * 1024);
                 config->setFlag(nvinfer1::BuilderFlag::kFP16);
+                if (!export_engine.empty())
+                    require_fp16(*network, *config);
                 // Profiles are owned by IBuilder; their destructor is protected.
                 auto* profile = builder->createOptimizationProfile();
                 if (!profile)
@@ -402,16 +439,17 @@ class TrtBackend final : public Backend, private InferencePipeline {
                     throw std::runtime_error("Engine deserialization failed");
                 auto tmp = cache;
                 tmp += ".tmp";
-                report("TensorRT: caching engine");
+                report(export_engine.empty() ? "TensorRT: caching engine" : "TensorRT: saving FP16 engine");
                 {
                     std::ofstream f(tmp, std::ios::binary);
                     f.write(static_cast<const char*>(serialized->data()),
                             std::streamsize(serialized->size()));
                     if (!f)
-                        throw std::runtime_error("Engine cache write failed");
+                        throw std::runtime_error("Engine write failed");
                 }
                 std::error_code error;
-                std::filesystem::remove(cache, error);
+                if (export_engine.empty())
+                    std::filesystem::remove(cache, error);
                 std::filesystem::rename(tmp, cache);
                 auto engine_meta = meta;
                 engine_meta["sha256"] =
@@ -419,6 +457,8 @@ class TrtBackend final : public Backend, private InferencePipeline {
                 engine_meta["format"] = "tensorrt_engine";
                 engine_meta["input_size"] = size_;
                 engine_meta["dynamic"] = false;
+                if (!export_engine.empty())
+                    engine_meta["precision"] = "fp16";
                 std::ofstream sidecar(cache.string() + ".json");
                 sidecar << engine_meta.dump(2) << '\n';
                 if (!sidecar)
@@ -430,6 +470,8 @@ class TrtBackend final : public Backend, private InferencePipeline {
         for (int i = 0; i < 2; ++i) {
             const char* name = engine_->getIOTensorName(i);
             auto type = engine_->getTensorDataType(name);
+            if (!export_engine.empty() && type != nvinfer1::DataType::kHALF)
+                throw std::runtime_error("TensorRT engine did not retain FP16 input and output");
             if (type != nvinfer1::DataType::kFLOAT && type != nvinfer1::DataType::kHALF)
                 throw std::runtime_error("Engine I/O must be float32 or float16");
             if (engine_->getTensorLocation(name) != nvinfer1::TensorLocation::kDEVICE ||
@@ -629,5 +671,8 @@ class TrtBackend final : public Backend, private InferencePipeline {
 };
 std::unique_ptr<Backend> make_tensorrt_backend(const Settings& settings, const BackendProgress& progress) {
     return std::make_unique<TrtBackend>(settings, progress);
+}
+void build_fp16_engine(const Settings& settings, const std::filesystem::path& output, const BackendProgress& progress) {
+    TrtBackend engine(prepare_model_settings(settings), progress, output);
 }
 } // namespace receiver

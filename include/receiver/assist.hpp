@@ -20,11 +20,12 @@ class AutoTrigger {
 };
 bool activation_held(uint8_t physical, const Settings& settings);
 // Writes received images and optional normalized YOLO labels, never desktop screenshots.
+std::shared_ptr<const Frame> copy_capture_frame(const Frame& frame);
 void collect_sample(const Frame& frame, const std::vector<Detection>& detections,
                     const CollectionSettings& settings, const std::string& name);
 class SampleCollector {
     struct Sample {
-        Frame frame;
+        std::shared_ptr<const Frame> frame;
         std::vector<Detection> labels;
         CollectionSettings settings;
         std::string name;

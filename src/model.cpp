@@ -262,9 +262,11 @@ ModelInfo inspect_onnx(Bytes data) {
                     throw std::runtime_error("External-data ONNX models are unsupported");
         }
     }
-    if (inputs != 1 || outputs != 1 || in_type != 1 || out_type != 1 || in.size() != 4 || out.size() != 3 ||
+    const auto floating = [](uint64_t type) { return type == 1 || type == 10; }; // ONNX FLOAT/FLOAT16
+    if (inputs != 1 || outputs != 1 || !floating(in_type) || !floating(out_type) ||
+        in.size() != 4 || out.size() != 3 ||
         (in[0] != 1 && in[0] > 0) || in[1] != 3 || (out[0] != 1 && out[0] > 0))
-        throw std::runtime_error("Expected float32 [1,3,H,W] input and raw [1,4+classes,N] output");
+        throw std::runtime_error("Expected FP16 or FP32 [1,3,H,W] input and raw [1,4+classes,N] output");
     if (in[2] > 0 && in[3] > 0 && in[2] != in[3])
         throw std::runtime_error("Non-square model input is unsupported");
     info.fixed_size = in[2] > 0 ? checked_size(in[2]) : in[3] > 0 ? checked_size(in[3]) : 0;

@@ -5,6 +5,29 @@ exports and TensorRT `.engine` files. Auto chooses the matching backend.
 Native checkpoints need the selected Python environment; ONNX and engines need
 the TensorRT build.
 
+## Import a model bundle
+
+In **Model**, select **Import model** and choose an ONNX file or trained
+`.pt` checkpoint. Set the square input size from 32 to 1024 in multiples
+of 32. A fixed ONNX graph uses its own input size. A checkpoint is exported
+to a fixed-size FP16 ONNX using the configured Python executable. That
+interpreter needs Ultralytics, ONNX, and CUDA-enabled PyTorch for FP16 export.
+
+- **ONNX only** adds the model to the library. Receiver builds or reuses its
+  usual runtime cache when you load the ONNX later.
+- **Build FP16 engine** builds a standalone engine on the local GPU and adds
+  it to the same library entry. The builder requires FP16 input and output
+  and applies FP16 layer precision constraints to floating-point computation.
+  The build reports an error if TensorRT cannot satisfy the constraints.
+- **Attach existing engine** groups an engine you already have with its
+  source ONNX. The engine needs matching embedded or companion class metadata.
+
+Expand an entry to choose a variant or select **Build FP16 variant** to
+build from its saved ONNX. Variants share saved model settings. Engine
+variants each keep their own input size. Import exports, copies and builds
+run in the background. TensorRT can use wider internal accumulation in an
+FP16 operation. [NVIDIA precision controls](https://docs.nvidia.com/deeplearning/tensorrt/10.x.x/inference-library/precision-control.html)
+
 ## Switch during a session
 
 Browse for a model, choose one from the searchable library, or enter a path and

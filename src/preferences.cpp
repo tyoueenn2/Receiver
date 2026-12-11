@@ -186,6 +186,8 @@ std::string Preferences::key(const std::string& model) {
     auto path = std::filesystem::weakly_canonical(model, error);
     if (error)
         path = std::filesystem::absolute(model).lexically_normal();
+    if (auto bundle = bundle_for_model(path))
+        path = bundle->directory / "bundle.json";
     auto value = path.generic_string();
 #ifdef _WIN32
     std::transform(value.begin(), value.end(), value.begin(),
@@ -321,14 +323,48 @@ Settings Preferences::select_model(const Settings& base, const std::string& path
         s.input_size = 320;
         s.inference_fps = 0;
     }
+    if (auto bundle = bundle_for_model(path)) {
+        std::error_code error;
+        if (!models_.contains(identity) || !std::filesystem::equivalent(s.model, path, error)) {
+            s.metadata.clear();
+            s.inference_backend = "auto";
+            const auto size = bundle->find(path)->input_size;
+            s.auto_size = size == 0;
+            s.input_size = size ? size : bundle->onnx.input_size;
+        }
+    }
     s.model = path;
     // Header inspection takes place on the inference worker while running.
     return apply_setup(s);
 }
 std::vector<LibraryEntry> Preferences::library() const {
     std::vector<LibraryEntry> result;
+    const auto add_bundle = [&](const std::filesystem::path& directory) {
+        try {
+            if (auto bundle = read_model_bundle(directory)) {
+                result.push_back({bundle->preferred().path, bundle->name, true, std::move(bundle)});
+                return true;
+            }
+        } catch (const std::exception&) {
+            // Other entries remain available if a bundle is incomplete.
+        }
+        return false;
+    };
     for (const auto& [dirs, is_model] : {std::pair{&model_dirs_, true}, {&profile_dirs_, false}}) {
         for (const auto& directory : *dirs) {
+            if (is_model && add_bundle(directory))
+                continue;
+            if (is_model) {
+                std::error_code bundles_error;
+                std::filesystem::directory_iterator bundles(directory / "bundles", bundles_error), end;
+                while (!bundles_error && bundles != end && result.size() < 5000) {
+                    const auto entry = *bundles;
+                    bundles.increment(bundles_error);
+                    std::error_code type_error;
+                    if (entry.is_directory(type_error) && entry.path().filename().string().rfind(".import-", 0) != 0)
+                        add_bundle(entry.path());
+                }
+            }
             std::error_code error;
             std::filesystem::directory_iterator it(
                 directory, std::filesystem::directory_options::skip_permission_denied, error),
@@ -345,7 +381,7 @@ std::vector<LibraryEntry> Preferences::library() const {
                 if (is_model ? ext != ".onnx" && ext != ".engine" && ext != ".pt" : ext != ".json")
                     continue;
                 auto file = std::filesystem::absolute(entry.path()).lexically_normal();
-                result.push_back({file, file.filename().string(), is_model});
+                result.push_back({file, file.filename().string(), is_model, {}});
             }
         }
     }

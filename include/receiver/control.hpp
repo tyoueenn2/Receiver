@@ -125,10 +125,14 @@ struct InterfaceSettings {
     int model_switch_key = 220; // Windows OEM pipe key; foreground app only.
     std::array<float, 3> accent{.19f, .59f, 1.f};
 };
+enum class CollectionMode { interval, hotkey, replay, manual };
 struct CollectionSettings {
     bool enabled = false, auto_label = false;
     int interval_ms = 1000;
     std::string directory = "datasets";
+    CollectionMode mode = CollectionMode::interval;
+    int replay_seconds = 5;
+    bool operator==(const CollectionSettings&) const = default;
 };
 struct Settings {
     int version = 1;

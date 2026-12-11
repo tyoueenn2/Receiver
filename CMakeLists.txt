@@ -39,7 +39,8 @@ endif()
 find_package(Threads REQUIRED)
 add_library(receiver_core src/protocol.cpp src/control.cpp src/config.cpp src/network.cpp src/injection.cpp src/app.cpp src/prediction.cpp src/local_mouse.cpp src/makcu.cpp src/backend.cpp src/yolo_omni.cpp src/engine.cpp src/model.cpp src/preferences.cpp src/performance.cpp src/assist.cpp)
 target_sources(receiver_core PRIVATE src/capture.cpp src/color.cpp src/calibration.cpp src/calibration_view.cpp
-  src/calibration_app.cpp src/discovery.cpp src/video_preview.cpp src/python_worker.cpp src/abcurves_worker.cpp)
+  src/calibration_app.cpp src/discovery.cpp src/video_preview.cpp src/python_worker.cpp src/abcurves_worker.cpp
+  src/model_bundle.cpp)
 target_include_directories(receiver_core PUBLIC include)
 target_link_libraries(receiver_core PUBLIC nlohmann_json::nlohmann_json Threads::Threads)
 if(WIN32)

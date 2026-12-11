@@ -7,6 +7,7 @@
 #include <array>
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <fstream>
 #include <mutex>
 #include <thread>
@@ -41,6 +42,8 @@ struct AppStatus {
     std::vector<std::string> model_classes;
     bool model_loading = false, benchmarking = false;
     uint64_t collected_frames = 0, auto_triggered = 0;
+    size_t replay_frames = 0;
+    bool capture_pending = false, capture_recording = false;
     std::string collection_error, trigger_status, movement_status, flick_status;
     uint64_t model_revision = 0;
     std::string model_message, model_error;
@@ -83,6 +86,10 @@ class App {
     std::shared_ptr<const Frame> latest_;
     std::optional<Result> result_;
     Preview preview_;
+    std::deque<Preview> replay_;
+    size_t replay_bytes_ = 0;
+    int64_t capture_request_ns_ = 0, manual_capture_ns_ = 0;
+    void clear_collection_locked();
     ClockSync clock_;
     uint64_t epoch_ = 0, result_id_ = 0;
     bool simulated_ = false, calibration_only_ = false;
@@ -161,6 +168,10 @@ class App {
     Stats stats() const;
     void reset_detection_metrics();
     Preview preview() const;
+    bool capture_frame();
+    std::vector<Preview> instant_replay() const;
+    bool start_capture_clip();
+    std::vector<Preview> finish_capture_clip();
     void export_metrics(const std::string& path) const;
 };
 } // namespace receiver

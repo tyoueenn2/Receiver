@@ -6,6 +6,17 @@
 #include <fstream>
 #include <iomanip>
 namespace receiver {
+std::shared_ptr<const Frame> copy_capture_frame(const Frame& frame) {
+    if (!frame.header.bytes || frame.header.bytes > frame.pixels.size() || frame.header.bytes > max_frame_bytes)
+        throw std::runtime_error("Invalid capture frame");
+    auto copy = std::make_shared<Frame>(heap_frame_memory(), frame.header.bytes);
+    copy->header = frame.header;
+    copy->first_ns = frame.first_ns;
+    copy->complete_ns = frame.complete_ns;
+    std::copy_n(frame.pixels.begin(), frame.header.bytes, copy->pixels.begin());
+    return copy;
+}
+
 SampleCollector::SampleCollector(std::function<void(const std::string&)> completed)
     : completed_(std::move(completed)), writer_([this] { run(); }) {}
 SampleCollector::~SampleCollector() {
@@ -21,12 +32,8 @@ bool SampleCollector::enqueue(const Frame& frame, const std::vector<Detection>& 
     std::lock_guard lock(mutex_);
     if (busy_ || stopping_)
         return false;
-    auto& sample = sample_ ? *sample_ : sample_.emplace();
-    sample.frame.header = frame.header;
-    std::copy_n(frame.pixels.data(), frame.header.bytes, sample.frame.pixels.data());
-    sample.labels = settings.auto_label ? labels : std::vector<Detection>{};
-    sample.settings = settings;
-    sample.name = std::move(name);
+    sample_ = Sample{copy_capture_frame(frame), settings.auto_label ? labels : std::vector<Detection>{},
+                     settings, std::move(name)};
     busy_ = true;
     wake_.notify_one();
     return true;
@@ -41,12 +48,13 @@ void SampleCollector::run() {
         }
         std::string error;
         try {
-            collect_sample(sample_->frame, sample_->labels, sample_->settings, sample_->name);
+            collect_sample(*sample_->frame, sample_->labels, sample_->settings, sample_->name);
         } catch (const std::exception& e) {
             error = e.what();
         }
         completed_(error);
         std::lock_guard lock(mutex_);
+        sample_.reset();
         busy_ = false;
     }
 }

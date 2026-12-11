@@ -53,7 +53,7 @@ void message(Buffer& b, unsigned id, Bytes data) {
 void string(Buffer& b, unsigned id, const std::string& s) {
     message(b, id, Bytes(reinterpret_cast<const uint8_t*>(s.data()), s.size()));
 }
-Buffer value(std::initializer_list<int> dims) {
+Buffer value(std::initializer_list<int> dims, int type_id = 1) {
     Buffer shape;
     for (int n : dims) {
         Buffer d;
@@ -64,7 +64,7 @@ Buffer value(std::initializer_list<int> dims) {
         message(shape, 1, d);
     }
     Buffer tensor;
-    integer(tensor, 1, 1);
+    integer(tensor, 1, type_id);
     message(tensor, 2, shape);
     Buffer type;
     message(type, 1, tensor);
@@ -78,10 +78,10 @@ void metadata(Buffer& model, const std::string& key, const std::string& val) {
     string(entry, 2, val);
     message(model, 14, entry);
 }
-Buffer onnx(int size = 640, const std::string& names = R"({"0":"first","1":"second"})") {
+Buffer onnx(int size = 640, const std::string& names = R"({"0":"first","1":"second"})", int type = 1) {
     Buffer graph;
-    message(graph, 11, value({1, 3, size, size}));
-    message(graph, 12, value({1, 6, 10}));
+    message(graph, 11, value({1, 3, size, size}, type));
+    message(graph, 12, value({1, 6, 10}, type));
     Buffer model;
     message(model, 7, graph);
     metadata(model, "task", "detect");
@@ -526,6 +526,8 @@ int main() {
         auto data = onnx();
         auto info = inspect_onnx(data);
         CHECK(info.fixed_size == 640 && !info.dynamic && info.names.size() == 2);
+        CHECK(inspect_onnx(onnx(320, R"(["first","second"])", 10)).fixed_size == 320);
+        rejects([&] { inspect_onnx(onnx(320, R"(["first","second"])", 11)); });
         auto python_names = onnx(320, R"({0: 'o\'bj', 1: "second"})");
         CHECK(inspect_onnx(python_names).names[0] == "o'bj");
         auto dynamic = onnx(-1);
@@ -659,6 +661,43 @@ int main() {
             wrapped[i] = uint8_t(engine_meta.size() >> (8 * i));
         std::copy(engine_meta.begin(), engine_meta.end(), wrapped.begin() + 4);
         write(engine, wrapped);
+        ModelImport request;
+        request.source = root / "to-import.onnx";
+        write(request.source, onnx());
+        request.library = root / "model-library";
+        request.input_size = 320;
+        rejects([&] { import_model_bundle(request); }); // A fixed export cannot be resized at import.
+        CHECK(std::filesystem::is_empty(request.library / "bundles"));
+        request.input_size = 640;
+        auto imported = import_model_bundle(request);
+        CHECK(imported.engines.empty() && imported.onnx.input_size == 640 &&
+              imported.preferred().path == imported.onnx.path);
+        request.existing_engine = engine;
+        auto paired = import_model_bundle(request);
+        CHECK(paired.directory != imported.directory && paired.engines.size() == 1);
+        CHECK(paired.find(paired.engines.front().path) && bundle_for_model(paired.onnx.path));
+        Preferences bundle_preferences(root / "bundle-settings");
+        bundle_preferences.add_directory(request.library, true);
+        auto bundle_settings = bundle_preferences.select_model(Settings{}, paired.onnx.path.string());
+        CHECK(bundle_settings.input_size == 640 && !bundle_settings.auto_size);
+        bundle_settings.confidence = .77f;
+        bundle_preferences.save(bundle_settings, "", {"first", "second"});
+        auto paired_settings = bundle_preferences.select_model(Settings{}, paired.preferred().path.string());
+        CHECK(paired_settings.confidence == .77f && paired_settings.auto_size &&
+              paired_settings.model == paired.preferred().path.string());
+        Preferences reopened(root / "bundle-settings");
+        reopened.load();
+        CHECK(reopened.select_model(Settings{}, paired.preferred().path.string()).confidence == .77f);
+        const auto bundled_entries = bundle_preferences.library();
+        CHECK(std::count_if(bundled_entries.begin(), bundled_entries.end(), [&](const LibraryEntry& entry) {
+            return entry.bundle && entry.bundle->directory == paired.directory;
+        }) == 1);
+        request.source = dynamic_path;
+        request.existing_engine.clear();
+        request.input_size = 416;
+        const auto resized = import_model_bundle(request);
+        auto resized_settings = reopened.select_model(Settings{}, resized.onnx.path.string());
+        CHECK(prepare_model_settings(resized_settings).input_size == 416 && !resized_settings.auto_size);
         s.model = engine.string();
         auto engine_report =
             benchmark_model(s, frame, fake_factory, PerformanceGoal::balanced, {}, {}, {0, 2});

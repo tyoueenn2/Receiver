@@ -1,5 +1,6 @@
 #pragma once
 #include "model.hpp"
+#include "model_bundle.hpp"
 #include <filesystem>
 #include <optional>
 namespace receiver {
@@ -11,6 +12,7 @@ struct LibraryEntry {
     std::filesystem::path path;
     std::string name;
     bool model = false;
+    std::optional<ModelBundle> bundle;
 };
 struct SessionPreset {
     std::string name;
