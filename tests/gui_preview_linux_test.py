@@ -156,7 +156,11 @@ def run_case(executable, case):
     pi = MockPi(port=free_port()).start()
     port = free_port()
     rgb = (255, 0, 0) if case == 'reopen' else (16, 80, 160)
-    sender = Sender(port=port, width=128, height=96, pixels=bytes(rgb) * (128 * 96)).start()
+    # Default transport can carry an unused zero alpha byte. RGB24 also needs unaligned rows.
+    bgra = case == 'standalone'
+    pixel = bytes((*reversed(rgb), 0)) if bgra else bytes(rgb)
+    sender = Sender(port=port, width=127, height=96, pixels=pixel * (127 * 96),
+                    pixel_format=2 if bgra else 1).start()
     process = display = None
     try:
         display = x11.XOpenDisplay(None)

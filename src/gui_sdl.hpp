@@ -11,7 +11,6 @@ struct Texture {
     int w = 0, h = 0;
     uint64_t session = 0;
     uint32_t sequence = 0;
-    std::vector<uint8_t> rgba;
     ImTextureID id() const {
         return ImTextureID(view);
     }
@@ -24,13 +23,15 @@ struct Texture {
         view = 0;
         w = h = 0;
         session = 0;
-        rgba.clear();
     }
     void update(const receiver::Frame& frame) {
-        if (view && session == frame.header.session && sequence == frame.header.sequence)
-            return;
-        if (w != frame.header.width || h != frame.header.height) {
-            clear();
+        const bool resized = w != frame.header.width || h != frame.header.height;
+        if (!resized && view && session == frame.header.session && sequence == frame.header.sequence) return;
+        if (resized) clear();
+        GLint previous = 0, alignment = 0;
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
+        glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
+        if (resized) {
             w = frame.header.width;
             h = frame.header.height;
             glGenTextures(1, &view);
@@ -39,19 +40,15 @@ struct Texture {
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            rgba.resize(size_t(w) * h * 4);
+            // RGB storage supplies opaque alpha regardless of the sender's fourth byte.
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, w, h, 0, GL_RGB, GL_UNSIGNED_BYTE, nullptr);
+        } else {
+            glBindTexture(GL_TEXTURE_2D, view);
         }
-        const int channels = frame.header.format == 1 ? 3 : 4;
-        for (size_t i = 0; i < size_t(w) * h; ++i) {
-            rgba[i * 4] = frame.pixels[i * channels + (channels == 4 ? 2 : 0)];
-            rgba[i * 4 + 1] = frame.pixels[i * channels + 1];
-            rgba[i * 4 + 2] = frame.pixels[i * channels + (channels == 4 ? 0 : 2)];
-            rgba[i * 4 + 3] = 255;
-        }
-        GLint previous = 0;
-        glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous);
-        glBindTexture(GL_TEXTURE_2D, view);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, frame.header.format == 1 ? GL_RGB : GL_BGRA,
+                        GL_UNSIGNED_BYTE, frame.pixels.data());
+        glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
         glBindTexture(GL_TEXTURE_2D, GLuint(previous));
         session = frame.header.session;
         sequence = frame.header.sequence;

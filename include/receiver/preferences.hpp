@@ -2,6 +2,7 @@
 #include "model.hpp"
 #include "model_bundle.hpp"
 #include <filesystem>
+#include <future>
 #include <optional>
 namespace receiver {
 nlohmann::json settings_json(const Settings& settings);
@@ -53,5 +54,6 @@ class Preferences {
     Settings select_model(const Settings& base, const std::string& path) const;
     void add_directory(const std::filesystem::path& directory, bool model);
     std::vector<LibraryEntry> library() const;
+    std::future<std::vector<LibraryEntry>> scan_library_async() const;
 };
 } // namespace receiver

@@ -1,7 +1,7 @@
 # Using the Receiver interface
 
 Receiver groups settings under **Session**, **Controls**, and **Tools**. Use
-**Search settings** to open a matching page. Press **Q** or **E** to cycle
+**Search settings** to open a matching page. By default, press **Q** or **E** to cycle
 through pages while Receiver has focus and you are outside a text field.
 Hover over a control for help with its behavior or why it is disabled.
 
@@ -33,7 +33,21 @@ video window. Adjust detection boxes, confidence labels, and other overlays in
 **Preview**. Closing the window turns off **Show video window**.
 
 Use **App settings** to adjust the accent color, keep Receiver on top, or
-change the model-switch shortcut. Switching models disarms assistance. See
+edit **Keyboard shortcuts**. While disarmed, click **Set keys** beside an
+action and press a combination within ten seconds. Use any two or all three
+of Ctrl, Alt and Shift with A–Z, 0–9, F1–F11 or backslash. Press Escape to
+cancel. You can also use the dropdowns. Choose **Off** to unassign an action.
+
+Turn off **Allow single-key shortcuts** if you only want page and model keys
+to work with modifiers. This also lets you reuse a key with different modifiers.
+Delete always stops mouse control on Receiver (focus required on Linux).
+
+**Save shortcuts** writes
+user-settings/hotkeys.txt independently of session profiles. **Undo changes**
+discards edits and **Restore defaults** fills the editor with the original
+bindings. Save to confirm. Shortcut examples below use the defaults.
+[Sender shortcuts](REMOTE_SHORTCUTS.md) are configured separately.
+Switching models disarms assistance. See
 [model workflows](MODEL_WORKFLOWS.md) for how model selection and reload work.
 
 **Model** shows the active runtime, input size, and compatible model file types.
