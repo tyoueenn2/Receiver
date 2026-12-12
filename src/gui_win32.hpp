@@ -70,6 +70,8 @@ struct Texture {
     int w = 0, h = 0;
     uint64_t session = 0;
     uint32_t sequence = 0;
+    uint8_t format = 0;
+    bool direct = false;
     std::vector<uint8_t> rgba;
     ImTextureID id() const {
         return ImTextureID(reinterpret_cast<uintptr_t>(view));
@@ -89,9 +91,7 @@ struct Texture {
         rgba.clear();
     }
     void update(const receiver::Frame& f) {
-        if (view && session == f.header.session && sequence == f.header.sequence)
-            return;
-        if (w != f.header.width || h != f.header.height) {
+        if (w != f.header.width || h != f.header.height || format != f.header.format) {
             clear();
             w = f.header.width;
             h = f.header.height;
@@ -99,25 +99,43 @@ struct Texture {
             desc.Width = w;
             desc.Height = h;
             desc.MipLevels = desc.ArraySize = 1;
-            desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            format = f.header.format;
+            // X8 discards the unused source alpha byte so even zero-alpha captures stay visible.
+            direct = format == 2;
+            desc.Format = direct ? DXGI_FORMAT_B8G8R8X8_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
             desc.SampleDesc.Count = 1;
             desc.Usage = D3D11_USAGE_DEFAULT;
             desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-            if (FAILED(device->CreateTexture2D(&desc, nullptr, &image)) ||
-                FAILED(device->CreateShaderResourceView(image, nullptr, &view))) {
-                clear();
-                return;
+            auto create = [&] {
+                return SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &image)) &&
+                       SUCCEEDED(device->CreateShaderResourceView(image, nullptr, &view));
+            };
+            if (!create()) {
+                if (image) image->Release();
+                image = nullptr;
+                desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                if (!direct || !create()) {
+                    clear();
+                    return;
+                }
+                direct = false;
             }
-            rgba.resize(size_t(w) * h * 4);
+            if (!direct) rgba.resize(size_t(w) * h * 4);
+        } else if (view && session == f.header.session && sequence == f.header.sequence) {
+            return;
         }
-        int c = f.header.format == 1 ? 3 : 4;
-        for (size_t i = 0; i < size_t(w) * h; ++i) {
-            rgba[i * 4] = f.pixels[i * c + (c == 4 ? 2 : 0)];
-            rgba[i * 4 + 1] = f.pixels[i * c + 1];
-            rgba[i * 4 + 2] = f.pixels[i * c + (c == 4 ? 0 : 2)];
-            rgba[i * 4 + 3] = 255;
+        const uint8_t* source = f.pixels.data();
+        if (!direct) {
+            const int c = format == 1 ? 3 : 4;
+            for (size_t i = 0; i < size_t(w) * h; ++i) {
+                rgba[i * 4] = source[i * c + (c == 4 ? 2 : 0)];
+                rgba[i * 4 + 1] = source[i * c + 1];
+                rgba[i * 4 + 2] = source[i * c + (c == 4 ? 0 : 2)];
+                rgba[i * 4 + 3] = 255;
+            }
+            source = rgba.data();
         }
-        context->UpdateSubresource(image, 0, nullptr, rgba.data(), UINT(w * 4), 0);
+        context->UpdateSubresource(image, 0, nullptr, source, UINT(w * 4), 0);
         session = f.header.session;
         sequence = f.header.sequence;
     }
