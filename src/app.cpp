@@ -1459,7 +1459,7 @@ void App::pi_loop() {
             bool need_motion;
             {
                 std::lock_guard lock(mutex_);
-                need_motion = settings_.direction.enabled;
+                need_motion = settings_.direction.enabled && !settings_.humanization.uses_timed();
             }
             if (need_motion != last_direction && !shutdown_deadline) {
                 motion_tracker.reset();
@@ -1919,7 +1919,7 @@ void App::pi_loop() {
                                     guidance_capabilities->epoch == gate.state.server &&
                                     guidance_capabilities->generation == gate.state.motion_generation;
         const bool use_trajectory = use_curve && settings_.humanization.uses_abcurves_trajectory();
-        const bool motion_ok = use_trajectory || use_guidance || !settings_.direction.enabled ||
+        const bool motion_ok = use_trajectory || use_guidance || settings_.humanization.uses_timed() || !settings_.direction.enabled ||
                                stats_.motion_available;
         const bool use_hand_history = use_curve && pi_udp;
         if (use_hand_history && !curve_worker)

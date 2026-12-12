@@ -297,6 +297,7 @@ void Controller::Track::observe(const Detection& detection, int64_t stamp, int64
 }
 
 void Controller::reset_motion() {
+    timed_.reset();
     residual_x_ = residual_y_ = smooth_x_ = smooth_y_ = 0;
     jerk_velocity_ = jerk_acceleration_ = {};
     last_ = 0;
@@ -486,6 +487,15 @@ Correction Controller::update(const std::vector<Detection>& ds, int width, int h
     }
     double ex = x - rx, ey = y - ry;
     const auto& h = s.humanization;
+    if (h.uses_timed()) {
+        const auto step = timed_.step(ex, ey, last_ ? elapsed*1000 : 0, h.timed_strength, s.deadzone,
+                                      s.gain_x, s.gain_y, std::max(-s.max_step, limits.xmin),
+                                      std::min(s.max_step, limits.xmax), std::max(-s.max_step, limits.ymin),
+                                      std::min(s.max_step, limits.ymax));
+        last_ = now;
+        return {step.x, step.y, *best, x, y, h.timed_strength * .01};
+    }
+    timed_.reset();
     if (h.uses_guidance()) {
         const double distance = std::hypot(ex, ey);
         const double radius = std::clamp(.25 * std::min(best->w, best->h), 3., 18.);
