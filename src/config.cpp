@@ -44,7 +44,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(HumanizationSettings, enabled, p
                                                 exponent, adaptive_distance, jitter, jitter_interval_ms,
                                                 noise, noise_period_ms, ema_enabled, ema_alpha,
                                                 abcurves_range_px, abcurves_inner_px, abcurves_angle_deg,
-                                                minimum_jerk_ms, approach_strength, hold_strength)
+                                                minimum_jerk_ms, approach_strength, hold_strength, timed_strength)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(TrackingSettings, prediction, dynamic_fov, prediction_method,
                                                 fov_button, lead_ms, lead_multiplier, velocity_smoothing_ms,
                                                 max_lead, sticky_distance, held_radius)
@@ -159,11 +159,11 @@ void validate(const Settings& s) {
             throw std::runtime_error("Choose the MAKCU serial port (for example COM3 or /dev/ttyACM0)");
         if (s.activation_button > 5 || s.secondary_button > 5 || s.tracking.fov_button > 5)
             throw std::runtime_error("MAKCU supports physical mouse buttons 1..5");
-        if (s.direction.enabled)
+        if (s.direction.enabled && !h.uses_timed())
             throw std::runtime_error(
                 "MAKCU does not report physical motion totals; turn direction assistance off");
     }
-    if (h.path < 0 || h.path > HumanizationSettings::guidance_path || !range(h.curve, 0, 1) ||
+    if (h.path < 0 || h.path > HumanizationSettings::timed_path || !range(h.timed_strength, 0, 100) || !range(h.curve, 0, 1) ||
         !range(h.approach_strength, 0, mouse_guidance::max_approach) ||
         !range(h.hold_strength, 0, mouse_guidance::max_hold) ||
         !range(h.duration_ms, 10, 1000) ||

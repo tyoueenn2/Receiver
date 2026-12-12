@@ -347,6 +347,28 @@ int main() {
         loaded = load_settings(file.string());
         CHECK(loaded.humanization.uses_guidance() && loaded.humanization.approach_strength == 17 &&
               loaded.humanization.hold_strength == 32);
+        CHECK(loaded.humanization.timed_strength == 65);
+        loaded.humanization.path = HumanizationSettings::timed_path;
+        loaded.humanization.timed_strength = 83;
+        save_settings(loaded, file.string());
+        loaded = load_settings(file.string());
+        CHECK(loaded.humanization.uses_timed() && loaded.humanization.timed_strength == 83);
+        loaded.humanization.timed_strength = 101;
+        bool bad_strength = false;
+        try { validate(loaded); } catch (...) { bad_strength = true; }
+        CHECK(bad_strength);
+        auto travel = [](int strength) {
+            TimedRoute route;
+            int x = 0, y = 0;
+            for (int i=0; i<10; ++i) {
+                auto m = route.step(160-x,-y,8,strength,1,1,1,-32,32,-32,32);
+                CHECK(std::abs(m.x)<=32 && std::abs(m.y)<=32);
+                x+=m.x; y+=m.y;
+            }
+            CHECK(route.step(160,0,60,strength,1,1,1,-32,32,-32,32).x==0);
+            return x;
+        };
+        CHECK(travel(0)==0 && travel(20)>0 && travel(20)<travel(65) && travel(65)<travel(100));
         std::filesystem::remove(file);
         s.direction.slow_speed = 0;
         bool invalid = false;

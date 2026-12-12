@@ -102,7 +102,7 @@ constexpr PageInfo settings_pages[] = {
      "constant tracking continuous cursor frame age stop safety maximum"},
     {Page::movement, "movement", "Movement", "Controls",
      "Adjust sensitivity, smoothing, and the path of each mouse correction.",
-     "mouse control motion humanization abcurves minimum jerk planning horizon ema gain speed deadzone curve "
+     "mouse control motion humanization abcurves timed trajectory assist strength minimum jerk planning horizon ema gain speed deadzone curve "
      "bezier jitter noise directional direction "
      "aim assist strength maximum correction limits response units counts calibrate calibration"},
     {Page::auto_click, "auto-click", "Triggerbot", "Controls",
@@ -1225,9 +1225,9 @@ int run_gui(const std::string& options) {
             : !stats.pi_ready ? "Waiting for the Raspberry Pi. Check its address and proxy software."
             : settings.flick.mode != receiver::AimMode::tracking && !stats.status.empty()
                 ? stats.status.c_str()
-            : settings.direction.enabled && !stats.motion_available && settings.mouse_backend == 1
+            : settings.direction.enabled && !settings.humanization.uses_timed() && !stats.motion_available && settings.mouse_backend == 1
                 ? "Waiting for local physical mouse readings."
-            : settings.direction.enabled && !stats.motion_available
+            : settings.direction.enabled && !settings.humanization.uses_timed() && !stats.motion_available
                 ? "Waiting for physical mouse movement data. Install the Pi motion update or turn "
                   "direction-based help off."
             : !stats.armed && simulate && settings.mouse_backend != 0
@@ -2631,7 +2631,7 @@ int run_gui(const std::string& options) {
             changed |= slider_float("Horizontal sensitivity", &settings.gain_x, 0, 2, "%.2f");
             changed |= slider_float("Vertical sensitivity", &settings.gain_y, 0, 2, "%.2f");
             section("Smoothing");
-            ImGui::BeginDisabled(h.uses_minimum_jerk() || h.uses_guidance());
+            ImGui::BeginDisabled(h.uses_minimum_jerk() || h.uses_guidance() || h.uses_timed());
             int smoothing = h.ema_enabled ? 2 : settings.smoothing_ms > 0 ? 1 : 0;
             if (combo("Smoothing method", &smoothing,
                       "None\0Time-based\0Exponential moving average (EMA)\0")) {
@@ -2771,7 +2771,7 @@ int run_gui(const std::string& options) {
             changed |= combo("Path style", &h.path,
                              "Straight\0Curved (Bezier)\0Gradual acceleration\0Slower near the "
                              "target\0Smooth random variation\0ABCurves\0ABCurves (additive)\0Minimum jerk\0"
-                             "Guidance and hold\0");
+                             "Guidance and hold\0ABCurves (timed trajectory)\0");
             hover_help(h.path == receiver::HumanizationSettings::abcurves_path
                            ? "Requires ABCurves 2 and Pi two-radius steering."
                        : h.path == receiver::HumanizationSettings::abcurves_trajectory_path
@@ -2806,6 +2806,11 @@ int run_gui(const std::string& options) {
             } else if (h.path == receiver::HumanizationSettings::abcurves_trajectory_path) {
                 if (!stats.movement_status.empty())
                     ImGui::TextWrapped("%s", stats.movement_status.c_str());
+            } else if (h.path == receiver::HumanizationSettings::timed_path) {
+                changed |= slider_int("Assist strength", &h.timed_strength, 0, 100, "%d%%",
+                                      "0 turns assistance off. Higher values travel the route faster.");
+                ImGui::TextWrapped("Uses a fixed ABCurves path even when your hand is still. "
+                                   "Only runs while active with a fresh target.");
             } else if (h.path == receiver::HumanizationSettings::minimum_jerk_path) {
                 changed |= slider_float("Planning horizon", &h.minimum_jerk_ms,
                                         receiver::HumanizationSettings::minimum_jerk_min_ms,
@@ -2825,44 +2830,46 @@ int run_gui(const std::string& options) {
                 changed |= slider_float("Jitter interval", &h.jitter_interval_ms, 8, 250, "%.0f ms");
             }
             ImGui::EndDisabled();
-            section("Direction-based aim assist");
-            const bool additive = h.uses_abcurves_trajectory();
-            const bool guided = h.uses_guidance();
-            ImGui::BeginDisabled(settings.mouse_backend == 2 || additive || guided);
-            changed |= ImGui::Checkbox("Adapt to my mouse direction", &d.enabled);
-            hover_help(guided ? "Guidance and hold has its own approach and hold controls."
-                       : additive ? "ABCurves (additive) already uses physical mouse movement."
-                       : settings.mouse_backend == 2 ? "Requires physical motion readings. MAKCU reports buttons only."
-                                                    : "Adjust correction strength using your mouse movement.");
-            ImGui::EndDisabled();
-            if (d.enabled && !additive && !guided) {
-                changed |= combo("Assistance behavior", &d.mode,
-                                 "Stronger when moving away\0Stronger when moving toward\0Different strength "
-                                 "for left and right\0");
-                changed |= percent_slider("Direction effect", d.strength);
-                if (d.mode == 2) {
-                    float left = d.left_strength * 100, right = d.right_strength * 100;
-                    if (slider_float("Left-side strength", &left, 0, 200, "%.0f%%")) {
-                        d.left_strength = left / 100;
+            if (!h.uses_timed()) {
+                section("Direction-based aim assist");
+                const bool additive = h.uses_abcurves_trajectory();
+                const bool guided = h.uses_guidance();
+                ImGui::BeginDisabled(settings.mouse_backend == 2 || additive || guided);
+                changed |= ImGui::Checkbox("Adapt to my mouse direction", &d.enabled);
+                hover_help(guided ? "Guidance and hold has its own approach and hold controls."
+                           : additive ? "ABCurves (additive) already uses physical mouse movement."
+                           : settings.mouse_backend == 2 ? "Requires physical motion readings. MAKCU reports buttons only."
+                                                        : "Adjust correction strength using your mouse movement.");
+                ImGui::EndDisabled();
+                if (d.enabled && !additive && !guided) {
+                    changed |= combo("Assistance behavior", &d.mode,
+                                     "Stronger when moving away\0Stronger when moving toward\0Different strength "
+                                     "for left and right\0");
+                    changed |= percent_slider("Direction effect", d.strength);
+                    if (d.mode == 2) {
+                        float left = d.left_strength * 100, right = d.right_strength * 100;
+                        if (slider_float("Left-side strength", &left, 0, 200, "%.0f%%")) {
+                            d.left_strength = left / 100;
+                            changed = true;
+                        }
+                        if (slider_float("Right-side strength", &right, 0, 200, "%.0f%%")) {
+                            d.right_strength = right / 100;
+                            changed = true;
+                        }
+                    }
+                    float slow = d.slow_strength * 100;
+                    if (slider_float("Strength at rest", &slow, 0, 200, "%.0f%%")) {
+                        d.slow_strength = slow / 100;
                         changed = true;
                     }
-                    if (slider_float("Right-side strength", &right, 0, 200, "%.0f%%")) {
-                        d.right_strength = right / 100;
-                        changed = true;
-                    }
+                    changed |= slider_float("Low-speed threshold", &d.slow_speed, 1, 500, "%.0f counts/s");
+                    if (ImGui::CollapsingHeader("Advanced direction filtering"))
+                        changed |= slider_float("Direction smoothing", &d.window_ms, 5, 100, "%.0f ms");
+                    if (stats.motion_available)
+                        ImGui::Text("Physical mouse speed: %.0f counts/s", stats.mouse_speed);
+                    else if (stats.running)
+                        status_note("Waiting for physical mouse input.");
                 }
-                float slow = d.slow_strength * 100;
-                if (slider_float("Strength at rest", &slow, 0, 200, "%.0f%%")) {
-                    d.slow_strength = slow / 100;
-                    changed = true;
-                }
-                changed |= slider_float("Low-speed threshold", &d.slow_speed, 1, 500, "%.0f counts/s");
-                if (ImGui::CollapsingHeader("Advanced direction filtering"))
-                    changed |= slider_float("Direction smoothing", &d.window_ms, 5, 100, "%.0f ms");
-                if (stats.motion_available)
-                    ImGui::Text("Physical mouse speed: %.0f counts/s", stats.mouse_speed);
-                else if (stats.running)
-                    status_note("Waiting for physical mouse input.");
             }
             if (columns)
                 ImGui::EndTable();

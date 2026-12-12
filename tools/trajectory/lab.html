@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Receiver · Trajectory lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef2f6;color:#19263b;font:14px/1.45 "Segoe UI",sans-serif}main{max-width:1460px;margin:auto;padding:26px 3vw}header,.row,.tools,.legend{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}h1,h2,p{margin:0}h1{font-size:28px;letter-spacing:-1px}h2{font-size:16px;letter-spacing:-.3px}.brand,small{font-size:11px;text-transform:uppercase;letter-spacing:1.5px;font-weight:700;color:#596b85}.brand{color:#345fcd}.tools{justify-content:flex-start;gap:8px}button,select{background:white;border:1px solid #cad4e1;color:inherit;border-radius:8px;padding:9px 14px;font:600 13px "Segoe UI",sans-serif;cursor:pointer}button:hover{border-color:#315fc6}button:disabled{opacity:.4;cursor:default}#pause{background:#2358cb;color:white;border-color:#2358cb;min-width:96px}.layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:18px;margin-top:20px;align-items:start}.card,aside{background:white;border-radius:15px;border:1px solid #dce3ec;overflow:hidden}.world{background:#101d30;color:#deedff;position:relative}.legend{padding:14px 19px;justify-content:flex-start;gap:20px;font-size:12px}.legend span:before{content:"";display:inline-block;background:var(--c);width:12px;height:4px;margin-right:6px;vertical-align:middle;border-radius:3px}#status{margin-left:auto;color:#5ae0bd;font:600 11px monospace;letter-spacing:1px}canvas{display:block;width:100%}#arena{touch-action:none;cursor:crosshair;aspect-ratio:900/490}.help{font-size:13px;color:#acbbd1;padding:13px 19px;border-top:1px solid #25364b}.help b{color:white}.stats{display:grid;grid-template-columns:repeat(4,1fr);padding:17px 0}.stats div{padding-left:17px;border-left:1px solid #e6eaf0}.stats div:first-child{border:0}.stats b{display:block;font-size:22px;font-variant-numeric:tabular-nums}.stats small{font-size:10px;letter-spacing:1px}.chart{margin-top:15px;padding:14px 18px}#plot{height:106px;margin-top:10px}section{padding:18px 20px;border-bottom:1px solid #e4e9f0}section:last-child{border:0}label{display:block;margin:13px 0 5px;font-weight:500;font-size:13px}output{color:#2358cb;font-weight:700;font-variant-numeric:tabular-nums}#strengthVal{font-size:24px}select,input[type=range]{width:100%;margin:4px 0;accent-color:#2358cb}input[type=checkbox]{accent-color:#2358cb;margin:0 9px 0 0;vertical-align:middle}select{font-weight:400;padding:8px}p,.muted,details{color:#5b6c82;font-size:12px}summary{cursor:pointer;color:#223855;font-weight:600}details{margin-top:16px}details p{margin-top:7px}#toggle{margin:0}#toggle input{width:17px;height:17px}.dot{width:9px;height:9px;display:inline-block;border-radius:50%;background:var(--c);margin-right:5px}footer{padding:16px 0;color:#60718a;font-size:12px}
+@media(max-width:900px){.layout{grid-template-columns:1fr}aside{display:grid;grid-template-columns:1fr 1fr}.stats b{font-size:17px}.stats div{padding-left:9px}.legend{gap:10px}}@media(max-width:540px){main{padding:16px 10px}aside{display:block}.stats{grid-template-columns:1fr 1fr;gap:12px}.legend{font-size:11px}h1{font-size:24px}}
+</style>
+<main>
+<header><div><div class="brand">Receiver &nbsp; / &nbsp; ABCurves</div><h1>Trajectory lab</h1></div><div class="tools"><button id="reset">Reset</button><button id="step" disabled>Step 1 frame</button><button id="pause">Ⅱ &nbsp; Pause</button></div></header>
+<div class="layout"><div>
+<div class="card"><div class="world">
+<div class="legend"><span style="--c:#ffaf60">Target</span><span style="--c:#bba7ff">Planned route</span><span style="--c:#5cdbff">Assisted path</span><span style="--c:#56e4ba">Assist</span><span style="--c:#f0c2ff">Your mouse</span><b id="status">LIVE</b></div>
+<canvas id="arena" width="1800" height="980" aria-label="Simulated cursor and moving target. Move your mouse inside the grid."></canvas>
+<div class="help"><b>Move your mouse into the dashed circle.</b> No click needed. Pink follows your hand, cyan shows the result. Pull away to release. Space pauses.</div></div>
+<div class="stats"><div><small>Target error</small><b id="err"></b></div><div><small>Hand input</small><b id="hand"></b></div><div><small>Assist used</small><b id="used"></b></div><div><small>Net movement</small><b id="net"></b></div></div></div>
+<div class="card chart"><div class="row"><h2>Movement per update</h2><div class="muted"><i class="dot" style="--c:#8970df"></i>Hand &nbsp; <i class="dot" style="--c:#149777"></i>Assist &nbsp; <i class="dot" style="--c:#2d78ce"></i>Net</div></div><canvas id="plot"></canvas><p>Last 4 seconds · Magnitude in counts. Pause and step to inspect each update.</p></div>
+</div>
+<aside><section><div class="row"><h2>Timed trajectory</h2><label id="toggle"><input type="checkbox" checked id="active">On</label></div>
+<label class="row" for="strength">Assist strength <output id="strengthVal"></output></label><input id="strength" type="range" min="0" max="100" value="65"><div class="row muted"><span>Off</span><span>Maximum</span></div>
+<p style="margin-top:12px">Higher strength follows the route faster. Set it to zero to compare with your own movement.</p></section>
+<section><h2>Test scene</h2>
+<label for="pattern">Target motion</label><select id="pattern"><option>Figure eight</option><option>Horizontal sweep</option><option>Orbit</option><option>Stationary</option><option>Random jumps</option></select>
+<label class="row" for="speed">Speed <output id="speedVal"></output></label><input id="speed" type="range" min="0" max="250" value="100" step="5">
+<label class="row" for="radius">Target radius <output id="radiusVal"></output></label><input id="radius" type="range" min="6" max="60" value="23">
+<label for="inputMode">Hand input</label><select id="inputMode"><option>Live mouse</option><option>Small movements</option><option>Opposing movement</option><option>Hands-free demo</option></select>
+<label for="rate">Updates per second</label><select id="rate"><option>30</option><option selected>60</option><option>120</option><option>240</option></select>
+<details><summary>Simulation calibration</summary><label class="row" for="gain">Counts per pixel <output id="gainVal"></output></label><input id="gain" type="range" min="0.1" max="2" value="1" step=".1"><p>The virtual cursor uses the same scale for feedback. Maximum 32 counts per axis and a 1 px dead zone.</p></details></section>
+<section><h2>Overlays</h2><label><input id="route" type="checkbox" checked>Original and remaining route</label><label><input id="trail" type="checkbox" checked>Assisted path and target trail</label><label><input id="vectors" type="checkbox" checked>Hand and assist arrows ×4</label><label><input id="ghost" type="checkbox" checked>Mouse position and trail</label></section></aside></div>
+<footer>Local simulation · The cursor stays inside this page. No camera, USB device or network connection is used.</footer></main>
+<script>
+const $=id=>document.getElementById(id), val=id=>+$(id).value, on=id=>$(id).checked;
+const core=new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(atob('WASM_BYTES'),c=>c.charCodeAt(0)))).exports;
+const arena=$('arena'),ctx=arena.getContext('2d'),plot=$('plot'),g=plot.getContext('2d');
+ctx.scale(2,2);
+let initial=[],x,y,tx,ty,hx,hy,t,clock,samples,manualX,manualY,paused=false,acc=0,last=performance.now(),keys=new Set(),pointer=null,engaged=false;
+const live=()=>$('inputMode').selectedIndex===0, reach=240;
+function release(){
+ pointer=null;engaged=false;manualX=manualY=0;keys.clear();initial=[];core.clearPlan();
+ if(live()){samples=[];x=hx;y=hy}
+}
+const cap=(n,a,b)=>Math.min(b,Math.max(a,n)), dist=Math.hypot;
+function target(){
+ let u=t*1.15;
+ switch($('pattern').selectedIndex){
+ case 0:tx=450+315*Math.cos(u);ty=245+147*Math.sin(2*u);break;
+ case 1:tx=450+320*Math.cos(u);ty=245;break;
+ case 2:tx=450+175*Math.cos(u);ty=245+175*Math.sin(u);break;
+ case 3:tx=690;ty=175;break;
+ case 4:let n=Math.floor(t/1.5);tx=450+325*Math.cos(n*9.71);ty=245+150*Math.sin(n*2.23);break;
+ }}
+function reset(){release();x=hx=205;y=hy=290;t=clock=manualX=manualY=acc=0;initial=[];samples=[];keys.clear();core.clearPlan();target();draw()}
+function advance(){
+ const dt=1/val('rate'),scale=val('gain'),old=Math.floor(t/1.5);
+ clock+=dt;t+=dt*val('speed')/100;target();
+ if($('pattern').selectedIndex===4 && old!==Math.floor(t/1.5))core.clearPlan();
+ if(live()&&!pointer&&!keys.size&&!engaged)return;
+ let ax=manualX+(+keys.has('ArrowRight')-keys.has('ArrowLeft'))*310*dt,ay=manualY+(+keys.has('ArrowDown')-keys.has('ArrowUp'))*310*dt;manualX=manualY=0;
+ if($('inputMode').selectedIndex===1){ax+=dt*45*Math.cos(clock*4);ay+=dt*25*Math.sin(clock*7)}
+ if($('inputMode').selectedIndex===2){let r=Math.max(1,dist(x-tx,y-ty));ax+=dt*150*(x-tx)/r;ay+=dt*150*(y-ty)/r}
+ if(live()&&pointer){ax=pointer.x-hx;ay=pointer.y-hy;pointer=null}
+ let prevX=hx,prevY=hy;hx=cap(hx+ax,0,900);hy=cap(hy+ay,0,490);
+ let ox=x,oy=y;x=cap(x+hx-prevX,0,900);y=cap(y+hy-prevY,0,490);
+ let mx=hx-prevX,my=hy-prevY;
+ const gap=dist(tx-hx,ty-hy);
+ const enabled=on('active')&&val('strength')>0;
+ const assist=enabled&&(!live()||gap<reach);
+ if(!assist)initial=[];
+ if(live()&&!assist){x=hx;y=hy}
+ if(assist&&!core.progress() && dist(tx-x,ty-y)>1)initial=planned();
+ core.step(tx-x,ty-y,dt*1000,assist?val('strength'):0,scale,32,1);
+ let dx=core.dx(),dy=core.dy();
+ x=cap(x+dx/scale,0,900);y=cap(y+dy/scale,0,490);
+ // Taper the available correction at the edge to avoid a jump on release.
+ if(live()){
+  const offset=dist(x-hx,y-hy),budget=assist?2*Math.max(0,reach-gap):0;
+  if(offset>budget){x=hx+(x-hx)*budget/offset;y=hy+(y-hy)*budget/offset}
+ }
+ dx=(x-ox-mx)*scale;dy=(y-oy-my)*scale;
+ samples.push({x,y,hx,hy,tx,ty,mx,my,dx,dy,a:dist(mx,my)*scale,b:dist(dx,dy),c:dist(x-ox,y-oy)*scale,clock});
+ while(samples.length&&clock-samples[0].clock>4)samples.shift();
+}
+function circle(X,Y,r,color,fill=false){ctx.beginPath();ctx.arc(X,Y,r,0,Math.PI*2);if(fill){ctx.fillStyle=color;ctx.fill()}else{ctx.strokeStyle=color;ctx.lineWidth=2;ctx.stroke()}}
+function line(points,color,width=2){ctx.beginPath();for(let p of points)ctx.lineTo(...p);ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke()}
+function arrow(X,Y,dx,dy,color){if(dist(dx,dy)<.1)return;let a=Math.atan2(dy,dx),u=X+dx,v=Y+dy;line([[X,Y],[u,v]],color,3);line([[u-7*Math.cos(a-.55),v-7*Math.sin(a-.55)],[u,v],[u-7*Math.cos(a+.55),v-7*Math.sin(a+.55)]],color,2)}
+function planned(){let points=[];for(let i=0;i<=64;i++){core.sample(tx-x,ty-y,i/64);points.push([x+core.px(),y+core.py()])}return points}
+function draw(){
+ ctx.clearRect(0,0,900,490);
+ for(let i=10;i<900;i+=40)line([[i,0],[i,490]],'#203048',1);
+ for(let i=5;i<490;i+=40)line([[0,i],[900,i]],'#203048',1);
+ let d=dist(tx-x,ty-y),r=val('radius'),p=samples.at(-1);
+ const visible=!live()||engaged;
+ const enabled=on('active')&&val('strength')>0;
+ const assisting=visible&&enabled&&(!live()||dist(tx-hx,ty-hy)<reach);
+ if(live()&&enabled){
+  ctx.setLineDash([5,7]);circle(tx,ty,reach,assisting?'#56e4ba99':'#ffaf6066');ctx.setLineDash([]);
+  if(assisting)circle(tx,ty,reach,'#56e4ba0b',true)
+ }
+ if(on('trail')){
+ let h=samples.filter(q=>clock-q.clock<1.6);
+ if(on('ghost'))line(h.map(q=>[q.hx,q.hy]),'#f0c2ff99',2);
+ line(h.map(q=>[q.tx,q.ty]),'#ffa54e70',2);line(h.map(q=>[q.x,q.y]),'#5cdbff',2.6)}
+ if(on('route')&&assisting){
+ let pts=planned();ctx.setLineDash([3,4]);line(initial,'#c7afff99',2)
+ ctx.setLineDash([7,5]);line(pts,'#c7afff',2.5);ctx.setLineDash([]);
+ for(let i=8;i<64;i+=8)circle(...pts[i],2,'#c7afff',true)}
+ circle(tx,ty,r,'#ffaf6022',true);circle(tx,ty,r,'#ffaf60');circle(tx,ty,4,'#ffaf60',true);
+ if(visible&&on('ghost')){
+ line([[hx,hy],[x,y]],'#56e4ba99',1);
+ circle(hx,hy,13,'#f0c2ff');circle(hx,hy,3,'#f0c2ff',true)}
+ if(visible){
+ circle(x,y,10,'#091326',true);circle(x,y,9,'#72e2ff');circle(x,y,3,'white',true);
+ if(p&&on('vectors')){arrow(x,y,p.mx*4,p.my*4,'#bf9cff');arrow(x,y,p.dx*4/val('gain'),p.dy*4/val('gain'),'#56e4ba')}
+ }else{ctx.font='600 19px Segoe UI';ctx.fillStyle='#eef5ff';ctx.fillText('Move your mouse here to begin',18,60)}
+ ctx.font='bold 13px Segoe UI';ctx.fillStyle='#b2c7e0';ctx.fillText(!visible?'LIVE MOUSE':d<=r?'ON TARGET':'TRACKING ERROR  '+d.toFixed(1)+' px',18,27);
+ $('status').textContent=paused?'PAUSED':!visible?'MOVE INTO GRID':assisting?'● ASSISTING':'MANUAL';
+ $('err').textContent=visible?d.toFixed(1)+' px':'—';
+ for(let [id,k] of [['hand','a'],['used','b'],['net','c']])$(id).textContent=(p?.[k]||0).toFixed(1)+' ct';
+ let w=plot.clientWidth,h=106;if(plot.width!==w*2){plot.width=w*2;plot.height=h*2;g.scale(2,2)}
+ g.clearRect(0,0,w,h);const max=Math.max(10,...samples.map(q=>Math.ceil(Math.max(q.a,q.b,q.c))));
+ g.font='11px Segoe UI';g.fillStyle='#66768d';
+ for(let j=0;j<3;j++){let v=10+j*43;g.fillText((max*(2-j)/2).toFixed(0),0,v+3);g.fillStyle='#e6ebf2';g.fillRect(28,v,w,1);g.fillStyle='#66768d'}
+ for(let [k,c] of [['c','#2d78ce'],['b','#149777'],['a','#8970df']]){g.beginPath();for(let q of samples)g.lineTo(w-(clock-q.clock)/4*(w-28),96-q[k]/max*86);g.strokeStyle=c;g.lineWidth=k==='c'?3:1.7;g.stroke()}
+}
+function labels(){for(let [id,s] of [['strength','%'],['radius',' px'],['speed','%'],['gain','']])$(id+'Val').textContent=val(id)+s}
+for(let e of document.querySelectorAll('input,select'))e.oninput=()=>{labels();if(['pattern','gain','rate','inputMode'].includes(e.id))reset();if(!on('active')||!val('strength')){core.clearPlan();if(live()){x=hx;y=hy}}draw()};
+$('pause').onclick=()=>{paused=!paused;if(!paused&&live()&&!arena.matches(':hover'))release();$('step').disabled=!paused;$('pause').textContent=paused?'▶ Resume':'Ⅱ Pause';last=performance.now();acc=0;draw()};
+$('step').onclick=()=>{advance();draw()};$('reset').onclick=reset;
+function follow(e){
+ if(!live()||!e.isPrimary||paused)return;
+ const rect=arena.getBoundingClientRect();
+ pointer={x:cap((e.clientX-rect.left)*900/rect.width,0,900),y:cap((e.clientY-rect.top)*490/rect.height,0,490)};
+ if(!engaged){
+  engaged=true;x=hx=pointer.x;y=hy=pointer.y;
+  initial=[];samples=[];core.clearPlan();draw()
+ }
+}
+arena.onpointerenter=arena.onpointerdown=arena.onpointermove=follow;
+function leave(){if(live()&&!paused){release();draw()}}
+arena.onpointerleave=arena.onpointercancel=leave;
+arena.onpointerup=e=>{if(e.pointerType!=='mouse')leave()};
+window.onkeydown=e=>{
+ if(e.code==='Space'&&!e.repeat&&!e.target.matches('input,select,button')){e.preventDefault();$('pause').click()}
+ if(e.key.startsWith('Arrow')&&!e.target.matches('input,select')){
+  e.preventDefault();engaged=true;keys.add(e.key)
+ }
+};
+window.onkeyup=e=>keys.delete(e.key);window.onblur=()=>{release();draw()};
+function loop(now){acc+=paused?0:Math.min(.08,(now-last)/1000);last=now;let dt=1/val('rate');if(acc>=dt){while(acc>=dt){advance();acc-=dt}draw()}requestAnimationFrame(loop)}
+window.onresize=draw;labels();reset();requestAnimationFrame(loop)
+</script></html>

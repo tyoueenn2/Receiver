@@ -1,5 +1,6 @@
 #pragma once
 #include "protocol.hpp"
+#include "timed_route.hpp"
 #include "calibration.hpp"
 #include "mouse_guidance_protocol.hpp"
 #include <optional>
@@ -20,6 +21,9 @@ struct HumanizationSettings {
     static constexpr int abcurves_trajectory_path = 6;
     static constexpr int minimum_jerk_path = 7;
     static constexpr int guidance_path = 8;
+    static constexpr int timed_path = 9;
+    int timed_strength = 65;
+    bool uses_timed() const { return enabled && path == timed_path; }
     static constexpr float minimum_jerk_min_ms = 60, minimum_jerk_max_ms = 300;
     bool enabled = false;
     int path = 0;
@@ -215,6 +219,7 @@ class Controller {
     double jitter_x_ = 0, jitter_y_ = 0, noise_from_ = 0, noise_to_ = 0;
     std::mt19937 random_;
     TargetPredictor predictor_;
+    TimedRoute timed_;
     void reset_motion();
     std::pair<int, int> minimum_jerk_correction(std::array<double, 2> goal, double elapsed, double horizon,
                                                const std::array<int, 2>& lower, const std::array<int, 2>& upper);
