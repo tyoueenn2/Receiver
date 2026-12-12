@@ -28,6 +28,7 @@
 #endif
 #include "gui_file_dialog.hpp"
 #include "remote_shortcuts_ui.hpp"
+#include "hotkeys.hpp"
 namespace {
 ImFont* title_font = nullptr;
 ImFont* label_font = nullptr;
@@ -445,7 +446,12 @@ int run_gui(const std::string& options) {
     }
     std::string profile, error, class_text;
     std::vector<std::string> import_notes;
-    bool capture_model_key = false;
+    auto bindings = shortcuts::defaults();
+    const std::filesystem::path key_file = "user-settings/hotkeys.txt";
+    std::string key_notice;
+    bool plain_keys = true, key_save_failed = false;
+    std::optional<size_t> listening;
+    int64_t listen_deadline = 0;
     std::array<bool, 256> previous_keys{};
     int last_topmost = -1;
     int last_stream_guard = -1;
@@ -466,6 +472,15 @@ int run_gui(const std::string& options) {
     std::string model_draft, model_filter, profile_filter;
     int performance_goal = 1;
     std::vector<receiver::LibraryEntry> library;
+    std::future<std::vector<receiver::LibraryEntry>> library_scan;
+    bool library_visible = false;
+    std::string library_error;
+    auto library_feedback = [&](bool empty, bool filtered, const char* type) {
+        if (!library_error.empty()) ImGui::TextWrapped("Library refresh failed: %s", library_error.c_str());
+        if (!empty) return;
+        if (library_scan.valid()) ImGui::Text("Looking for %s...", type);
+        else if (library_error.empty()) ImGui::Text("No %s%s", filtered ? "matching " : "", type);
+    };
     receiver::ModelImport model_import;
     bool show_import_options = false;
     int import_fixed_size = 0, import_engine_action = 0;
@@ -513,6 +528,24 @@ int run_gui(const std::string& options) {
             error = e.what();
         }
     }
+    std::error_code key_ec;
+    if (!smoke && std::filesystem::exists(key_file, key_ec)) {
+        if (!shortcuts::load(key_file, bindings, plain_keys))
+            key_notice = "Could not read hotkeys.txt. Using defaults.";
+    } else if (!smoke) {
+        auto legacy = bindings;
+        legacy.back().key = settings.ui.model_switch_key;
+        if (shortcuts::validate(legacy).empty()) bindings = legacy;
+    }
+    auto draft_keys = bindings;
+    bool draft_plain = plain_keys;
+    auto capture_hint = [&]() {
+        for (size_t i = 0; i < bindings.size(); ++i)
+            if (shortcuts::rows[i].action == remote_shortcuts::Action::capture && bindings[i].key)
+                return shortcuts::describe(bindings[i]);
+        return std::string("Unassigned (see App settings)");
+    };
+
     if ((!smoke && !demo) || preset_smoke) {
         try {
             presets = preferences.session_presets();
@@ -813,7 +846,7 @@ int run_gui(const std::string& options) {
         if (import_task.valid() && import_task.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             try {
                 const auto imported = import_task.get();
-                library = preferences.library();
+                library_updated = 0;
                 model_draft = imported.preferred().path.string();
                 notice = "Added " + imported.name + " to the model library.";
             } catch (const std::exception& e) {
@@ -867,8 +900,29 @@ int run_gui(const std::string& options) {
             }
             mark_preferences();
         }
-        if (receiver::now_ns() - library_updated > 1'000'000'000) {
-            library = preferences.library();
+        // Keep a usable snapshot while slow disks or network folders are scanned.
+        const bool viewing_library = page == Page::models || page == Page::profiles;
+        if (viewing_library && !library_visible && !library_scan.valid()) library_updated = 0;
+        library_visible = viewing_library;
+        const auto scan_interval = viewing_library ? 2'000'000'000LL : 10'000'000'000LL;
+        const bool need_library = viewing_library || (!passive_selected && settings.ui.model_switch);
+        try {
+            if (library_scan.valid() && library_scan.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+                auto result = library_scan.get();
+                // A new import or directory change invalidates an in-flight result.
+                if (library_updated) {
+                    library = std::move(result);
+                    library_updated = receiver::now_ns();
+                    library_error.clear();
+                }
+            }
+            if (need_library && !library_scan.valid() &&
+                (!library_updated || receiver::now_ns() - library_updated >= scan_interval)) {
+                library_scan = preferences.scan_library_async();
+                library_updated = receiver::now_ns();
+            }
+        } catch (const std::exception& e) {
+            library_error = e.what();
             library_updated = receiver::now_ns();
         }
         if (!simulate && !stats.model_classes.empty())
@@ -970,7 +1024,8 @@ int run_gui(const std::string& options) {
                             models.push_back(entry.bundle && entry.bundle->find(settings.model)
                                                  ? settings.model : entry.path.string());
                     if (models.empty()) {
-                        notice = "Add a model in Model before using the switch key.";
+                        notice = library_scan.valid() ? "Looking for models. Try the shortcut again shortly." :
+                                 !library_error.empty() ? library_error : "Add a model in Model before using the switch key.";
                         return Outcome::blocked;
                     }
                     const auto current = std::find(models.begin(), models.end(), settings.model);
@@ -1045,8 +1100,10 @@ int run_gui(const std::string& options) {
         auto shortcut_state = [&] {
             uint8_t flags = app.status().armed ? remote_shortcuts::armed : 0;
             if (!passive_selected && separate_preview.handle()) flags |= remote_shortcuts::preview_shown;
-            const auto key = uint8_t(settings.ui.model_switch_key);
-            if (settings.ui.model_switch && remote_shortcuts::usable_model_key(key))
+            // Older Senders use this as a key; newer ones only need the capability flag.
+            const auto configured_key = uint8_t(bindings.back().key);
+            const auto key = remote_shortcuts::usable_model_key(configured_key) ? configured_key : uint8_t(220);
+            if (settings.ui.model_switch)
                 return remote_shortcuts::StateSnapshot{uint8_t(flags | remote_shortcuts::model_key_enabled), key};
             return remote_shortcuts::StateSnapshot{flags, 0};
         };
@@ -1059,43 +1116,50 @@ int run_gui(const std::string& options) {
                 return invoke_action(action, deadline);
             }, shortcut_state, [&] { app.end_shortcut_arm(); });
         stats.armed = app.status().armed;
-        std::array<bool, 256> pressed{};
-        for (int key = 8; key < 255; ++key) {
+        // Sample each assigned key once, including while modifiers are released.
+        std::array<bool, 256> sampled{}, pressed{};
+        auto sample = [&](int key) {
+            if (!key || sampled[key]) return;
+            sampled[key] = true;
             const bool down = gui.key_down(key);
             pressed[key] = down && !previous_keys[key];
             previous_keys[key] = down;
-        }
-        if (!smoke && stats.running && gui.focused() && pressed[0x2E])
-            invoke_action(Action::disarm);
-        const bool ctrl_alt = gui.key_down(0x11) &&
-            (windows_desktop ? gui.key_down(0xA4) && !gui.key_down(0xA5) : gui.key_down(0x12));
-        if (!smoke && !capture_model_key && ctrl_alt && (windows_desktop || gui.focused())) {
-            for (const auto binding : remote_shortcuts::fixed_bindings)
-                if (pressed[binding.key]) {
-                    invoke_action(binding.action);
+        };
+        for (auto chord : bindings) sample(chord.key);
+        sample(0x2E);
+        const bool focused = gui.focused();
+        const int mods = (gui.key_down(0x12) ? 1 : 0) | (gui.key_down(0x11) ? 2 : 0) |
+                         (gui.key_down(0x10) ? 4 : 0);
+        const bool reserved = windows_desktop && (gui.key_down(0xA5) || gui.key_down(0x5B) || gui.key_down(0x5C));
+        if (listening) {
+            // Capture only a deliberate new chord in the focused settings window.
+            if (!focused || page != Page::preferences || gui.key_down(0x1B) || stats.armed ||
+                receiver::now_ns() >= listen_deadline) {
+                listening.reset();
+            } else {
+                for (int key : shortcuts::keys) {
+                    sample(key);
+                    if (!listening || !pressed[key] || reserved || !shortcuts::supported_mods(mods)) continue;
+                    draft_keys[*listening] = {mods, key};
+                    key_save_failed = false;
+                    listening.reset();
+                }
+            }
+        } else if (!smoke && !reserved && (windows_desktop || focused) && !pressed[0x2E]) {
+            for (size_t i = 0; i < bindings.size(); ++i) {
+                const auto chord = bindings[i];
+                const auto action = shortcuts::rows[i].action;
+                if (!chord.key || !pressed[chord.key]) continue;
+                const bool local = plain_keys && shortcuts::has_plain_key(action);
+                const bool plain = local && !mods && focused && !ImGui::GetIO().WantTextInput &&
+                                   !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+                if (mods == chord.mods || plain) {
+                    invoke_action(action);
                     break;
                 }
-            const auto model_key = uint8_t(settings.ui.model_switch_key);
-            if (settings.ui.model_switch && remote_shortcuts::usable_model_key(model_key) && pressed[model_key])
-                invoke_action(Action::next_model);
-        } else if (!smoke && gui.focused() && !ImGui::GetIO().WantTextInput) {
-            if (capture_model_key) {
-                for (int key = 8; key < 255; ++key)
-                    if (pressed[key] && key != 0x10 && key != 0x11 && key != 0x12 &&
-                        (key < 0xA0 || key > 0xA5) && key != 0x1B && key != 0x2E &&
-                        key != 'Q' && key != 'E') {
-                        settings.ui.model_switch_key = key;
-                        capture_model_key = false;
-                        changed = true;
-                        break;
-                    }
-                if (pressed[0x1B]) capture_model_key = false;
-            } else if (pressed['Q'] || pressed['E']) {
-                invoke_action(pressed['E'] ? Action::next_page : Action::previous_page);
-            } else if (pressed[settings.ui.model_switch_key]) {
-                invoke_action(Action::next_model);
             }
         }
+        if (!smoke && stats.running && focused && pressed[0x2E]) invoke_action(Action::disarm);
         // The header is a plain-language summary. Diagnostic details stay on their own page.
         const bool armed = !passive_selected && stats.running && stats.armed;
         const bool testing_output = !passive_selected && output_operation;
@@ -1992,8 +2056,7 @@ int run_gui(const std::string& options) {
                     }
                     ImGui::PopID();
                 }
-            if (!found_model)
-                status_note(model_filter.empty() ? "No models" : "No matching models");
+            library_feedback(!found_model, !model_filter.empty(), "models");
             ImGui::EndChild();
             if (show_import_options) {
                 section("Import options");
@@ -3018,21 +3081,21 @@ int run_gui(const std::string& options) {
                 changed |= slider_int("Time between saved images", &collection.interval_ms, 100, 60'000, "%d ms");
             if (collection.enabled && collection.mode == Mode::replay) {
                 changed |= slider_int("Replay length", &collection.replay_seconds, 1, 12, "%d s");
-                ImGui::TextWrapped("%zu frames in memory. Use Ctrl+Alt+C to play them.", stats.replay_frames);
+                ImGui::TextWrapped("%zu frames in memory. Replay shortcut: %s", stats.replay_frames, capture_hint().c_str());
                 ImGui::BeginDisabled(!stats.replay_frames);
                 if (ImGui::Button("Play instant replay"))
                     invoke_action(Action::capture);
                 ImGui::EndDisabled();
             } else if (collection.enabled && collection.mode == Mode::manual) {
                 changed |= slider_int("Clip length limit", &collection.replay_seconds, 1, 12, "%d s");
-                ImGui::TextWrapped("Ctrl+Alt+C starts recording. Press again to play the clip.");
+                ImGui::TextWrapped("Record, then press again to play: %s", capture_hint().c_str());
                 ImGui::BeginDisabled(!stats.running);
                 if (ImGui::Button(stats.capture_recording ? "Stop and play" :
                                   stats.replay_frames ? "Play recorded clip" : "Record clip"))
                     invoke_action(Action::capture);
                 ImGui::EndDisabled();
             } else if (collection.enabled && collection.mode == Mode::hotkey) {
-                ImGui::TextWrapped("Ctrl+Alt+C saves one frame on demand.");
+                ImGui::TextWrapped("Save one frame: %s", capture_hint().c_str());
                 ImGui::BeginDisabled(!stats.running || stats.capture_pending);
                 if (ImGui::Button("Save next frame"))
                     invoke_action(Action::capture);
@@ -3172,14 +3235,17 @@ int run_gui(const std::string& options) {
                     open_profile(*path);
             hover_help("Loading turns off mouse control. Machine setup comes from setup.json.");
             input_string("Search profiles", profile_filter);
+            bool found_profile = false;
             for (const auto& item : library)
                 if (!item.model && matches(item.name, profile_filter)) {
+                    found_profile = true;
                     ImGui::PushID(item.path.string().c_str());
                     if (ImGui::Selectable(item.name.c_str(), item.path.string() == profile))
                         open_profile(item.path.string());
                     hover_help(item.path.string().c_str());
                     ImGui::PopID();
                 }
+            library_feedback(!found_profile, !profile_filter.empty(), "profiles");
             ImGui::EndDisabled();
             if (!profile.empty()) {
                 ImGui::Spacing();
@@ -3199,30 +3265,107 @@ int run_gui(const std::string& options) {
             ImGui::EndDisabled();
             changed |= ImGui::ColorEdit3("Interface accent color", settings.ui.accent.data(),
                                          ImGuiColorEditFlags_NoInputs);
-            if (columns)
-                ImGui::TableNextColumn();
-            section("Keyboard shortcuts",
-                    windows_desktop
-                        ? "Ctrl+Alt shortcuts and the Delete stop key work outside Receiver on Windows."
-                        : "Local keyboard shortcuts apply while Receiver has focus on Linux.");
-            ImGui::TextUnformatted("Delete  -  Disable mouse control");
-            hover_help(windows_desktop ? "Works globally." : "Requires Receiver to be focused.");
-            ImGui::TextUnformatted("Q / E   -  Previous / next settings page");
-            hover_help("Requires Receiver focus outside a text field.");
-            changed |= ImGui::Checkbox("Enable next-model shortcut", &settings.ui.model_switch);
-            hover_help("Cycle the model library and turn off mouse control.");
-            ImGui::Text("Next model: %s", gui.key_name(settings.ui.model_switch_key).c_str());
-            if (ImGui::Button(capture_model_key ? "Press a key (Esc cancels)" : "Change model shortcut"))
-                capture_model_key = !capture_model_key;
-            status_note("Cycles the model library and disarms assistance. Choose a key not already used below.");
-            ImGui::TextWrapped("Ctrl+Alt: A Arm, F10 Disarm, V Show preview, H Hide preview, "
-                               "U Status, Q/E Previous/next page, or your chosen next-model key.");
+            if (columns) ImGui::TableNextColumn();
+            section("Mouse control");
+            ImGui::TextWrapped(windows_desktop ? "Delete stops mouse control even outside Receiver."
+                                              : "Press Delete while Receiver has focus to stop mouse control.");
+            changed |= ImGui::Checkbox("Allow model switching by keyboard", &settings.ui.model_switch);
+            hover_help("Applies to both PCs. Switching models disarms assistance.");
+            if (columns) ImGui::EndTable();
+            section("Keyboard shortcuts", windows_desktop ? "These shortcuts work system-wide on this PC."
+                                                         : "Keep Receiver focused. Use the left modifier keys.");
+            if (ImGui::Checkbox("Allow single-key shortcuts for pages and models while focused", &draft_plain))
+                key_save_failed = false;
+            if (listening) {
+                ImGui::TextColored(accent, "Setting %s. Hold two modifiers and press a key. Esc cancels.",
+                                   shortcuts::rows[*listening].name);
+            } else {
+                status_note("Choose Off to unassign a key. Sender has its own shortcuts.");
+            }
+            if (ImGui::BeginTable("Shortcuts", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthStretch, 1.3f);
+                ImGui::TableSetupColumn("Hold", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+                ImGui::TableSetupColumn("Press", ImGuiTableColumnFlags_WidthStretch, .8f);
+                ImGui::TableSetupColumn("Quick set", ImGuiTableColumnFlags_WidthFixed, 88);
+                ImGui::TableHeadersRow();
+                for (size_t i = 0; i < draft_keys.size(); ++i) {
+                    auto& chord = draft_keys[i];
+                    ImGui::PushID(int(i));
+                    ImGui::TableNextColumn();
+                    ImGui::AlignTextToFramePadding();
+                    ImGui::TextUnformatted(shortcuts::rows[i].name);
+                    ImGui::TableNextColumn();
+                    ImGui::BeginDisabled(listening.has_value());
+                    const auto before = chord;
+                    ImGui::BeginDisabled(!chord.key);
+                    ImGui::SetNextItemWidth(-1);
+                    int idx = int(std::find(std::begin(shortcuts::masks), std::end(shortcuts::masks), chord.mods)
+                                  - std::begin(shortcuts::masks));
+                    if (ImGui::Combo("##mods", &idx, shortcuts::modifiers, int(std::size(shortcuts::masks))))
+                        chord.mods = shortcuts::masks[idx];
+                    ImGui::EndDisabled();
+                    ImGui::TableNextColumn();
+                    ImGui::SetNextItemWidth(-1);
+                    if (ImGui::BeginCombo("##key", shortcuts::label(chord.key).c_str())) {
+                        for (int k : shortcuts::keys)
+                            if (ImGui::Selectable(shortcuts::label(k).c_str(), k == chord.key)) chord.key = k;
+                        ImGui::EndCombo();
+                    }
+                    if (before != chord) key_save_failed = false;
+                    ImGui::EndDisabled();
+                    ImGui::TableNextColumn();
+                    ImGui::BeginDisabled(stats.armed || (listening && *listening != i));
+                    if (ImGui::Button(listening == i ? "Cancel" : "Set keys", ImVec2(-1, 0))) {
+                        if (listening) listening.reset();
+                        else {
+                            listening = i;
+                            listen_deadline = receiver::now_ns() + 10'000'000'000LL;
+                            for (int k : shortcuts::keys) if (k) previous_keys[k] = gui.key_down(k);
+                        }
+                    }
+                    hover_help(stats.armed ? "Disarm first to record a shortcut." :
+                               "Press Ctrl+Alt, Ctrl+Shift, Alt+Shift or all three, then A-Z, 0-9, F1-F11 or backslash.");
+                    ImGui::EndDisabled();
+                    ImGui::PopID();
+                }
+                ImGui::EndTable();
+            }
+            const auto issue = shortcuts::validate(draft_keys, draft_plain);
+            ImGui::BeginDisabled(listening.has_value());
+            ImGui::BeginDisabled(!issue.empty() || smoke);
+            if (ImGui::Button("Save shortcuts")) {
+                key_save_failed = !shortcuts::save(key_file, draft_keys, draft_plain);
+                if (!key_save_failed) {
+                    bindings = draft_keys;
+                    plain_keys = draft_plain;
+                    key_notice = "Saved on this PC.";
+                    for (auto chord : bindings)
+                        if (chord.key) previous_keys[chord.key] = gui.key_down(chord.key);
+                }
+            }
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            if (ImGui::Button("Undo changes")) {
+                draft_keys = bindings;
+                draft_plain = plain_keys;
+                key_save_failed = false;
+                key_notice.clear();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Restore defaults")) {
+                draft_keys = shortcuts::defaults();
+                draft_plain = true;
+                key_save_failed = false;
+            }
+            ImGui::EndDisabled();
+            if (!issue.empty()) ImGui::TextWrapped("%s", issue.c_str());
+            else if (key_save_failed) ImGui::TextWrapped("Save failed. Check user-settings folder permissions.");
+            else if (draft_keys != bindings || draft_plain != plain_keys) ImGui::TextUnformatted("Save to apply changes.");
+            else ImGui::TextUnformatted(key_notice.c_str());
             if (!smoke && !demo) {
                 ImGui::Spacing();
                 remote.render(settings.bind_ip, [&] { app.end_shortcut_arm(); });
             }
-            if (columns)
-                ImGui::EndTable();
         }
 
         if (rendered_page == Page::diagnostics) {

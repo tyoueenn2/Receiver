@@ -239,11 +239,20 @@ void preferences_failures() {
         std::ofstream(folder / name) << "fixture";
     std::filesystem::create_directory(folder / "nested");
     std::ofstream(folder / "nested" / "ignored.pt") << "fixture";
-    const auto entries = library.library();
+    auto scan = library.scan_library_async();
+    auto later = temp.path / "later";
+    std::filesystem::create_directory(later);
+    std::ofstream(later / "extra.onnx") << "fixture";
+    library.add_directory(later, true);
+    const auto entries = scan.get();
+    CHECK(std::none_of(entries.begin(), entries.end(),
+                       [&](const auto& e) { return e.path.parent_path() == later; }));
     CHECK(std::count_if(entries.begin(), entries.end(),
                         [&](const auto& e) { return e.path.parent_path() == folder; }) == 3);
     std::filesystem::remove(folder / "two.PT");
-    const auto refreshed = library.library();
+    const auto refreshed = library.scan_library_async().get();
+    CHECK(std::any_of(refreshed.begin(), refreshed.end(),
+                      [&](const auto& e) { return e.path.parent_path() == later; }));
     CHECK(std::none_of(refreshed.begin(), refreshed.end(),
                        [&](const auto& e) { return e.path == folder / "two.PT"; }));
     CHECK(std::count_if(refreshed.begin(), refreshed.end(),

@@ -45,7 +45,7 @@ class RemoteShortcuts {
             ImGui::SameLine();
             if (ImGui::Button(show_code_ ? "Hide key" : "Show key")) show_code_ = !show_code_;
             if (show_code_) ImGui::TextWrapped("%s", secret_.c_str());
-            ImGui::TextWrapped("Paste the key into FrameSender and turn on Control Receiver from this PC. "
+            ImGui::TextWrapped("Paste the key into FrameSender and turn on Enable Receiver shortcuts. "
                                "Allow inbound UDP 39571 if your firewall blocks it. Keep the key private.");
             if (tested_) ImGui::TextUnformatted("Shortcut test received from Sender.");
         } else {

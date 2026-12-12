@@ -337,6 +337,13 @@ Settings Preferences::select_model(const Settings& base, const std::string& path
     // Header inspection takes place on the inference worker while running.
     return apply_setup(s);
 }
+std::future<std::vector<LibraryEntry>> Preferences::scan_library_async() const {
+    // Directory changes on the UI thread must not race a scan or copy all profile JSON.
+    Preferences snapshot;
+    snapshot.model_dirs_ = model_dirs_;
+    snapshot.profile_dirs_ = profile_dirs_;
+    return std::async(std::launch::async, [dirs = std::move(snapshot)] { return dirs.library(); });
+}
 std::vector<LibraryEntry> Preferences::library() const {
     std::vector<LibraryEntry> result;
     const auto add_bundle = [&](const std::filesystem::path& directory) {

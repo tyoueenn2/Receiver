@@ -85,14 +85,14 @@ detections and is shown in milliseconds.
 1. In Receiver's **Setup → Shortcuts**, select **Pair a Sender for shortcuts**
    and copy the pairing key. Keep the key private.
 2. In FrameSender, point to the Receiver PC, paste the key, and enable
-   **Control Receiver from this PC**. This is separate from video streaming.
+   **Enable Receiver shortcuts**. This is separate from video streaming.
 3. Select **Test shortcuts** in FrameSender. Look for Receiver's acknowledgement
    before relying on the hotkeys. To check background hotkeys without enabling
    mouse output, focus another window on the FrameSender PC and press
-   **Ctrl+Alt+U** to open Receiver's status page. See **App settings → Keyboard
+   **Ctrl+Alt+U** (default) to open Receiver's status page. See **App settings → Keyboard
    shortcuts** for the full list.
 
-Use **Ctrl+Alt+A** to arm and **Ctrl+Alt+F10** to disarm from the FrameSender PC.
+By default, use **Ctrl+Alt+A** to arm and **Ctrl+Alt+F10** to disarm from the FrameSender PC.
 Both go through the same Receiver controls as the corresponding local actions.
 Losing the shortcut connection disarms assistance that was armed remotely;
 reconnecting never arms it. Pairing lasts until Receiver closes or you stop

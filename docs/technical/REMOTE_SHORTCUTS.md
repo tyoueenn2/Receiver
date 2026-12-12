@@ -2,17 +2,25 @@
 
 In **Setup → Shortcuts** for network video, or **App settings → Keyboard
 shortcuts**, choose **Pair a Sender for shortcuts**.
-Paste the key privately into the FrameSender Windows app, turn on **Control
-Receiver from this PC**, and select **Test shortcuts**. Both apps start with the
+Paste the key privately into the FrameSender Windows app, turn on **Enable Receiver shortcuts**, and select **Test shortcuts**. Both apps start with the
 feature off. The pairing lives in memory; a Receiver restart requires a new
 pairing key. Choosing **Stop Sender shortcut control** revokes the active key
 and ends the remote session without interrupting video.
 
-On either PC, use Ctrl+Alt+A to arm, Ctrl+Alt+F10 to disarm, Ctrl+Alt+V/H to
+By default, use Ctrl+Alt+A to arm, Ctrl+Alt+F10 to disarm, Ctrl+Alt+V/H to
 show/hide the preview, Ctrl+Alt+U for status, and Ctrl+Alt+Q/E to change settings
 page. Ctrl+Alt+C saves a frame or opens an instant replay according to the
-selected Receiver capture mode. When enabled, the chosen next-model key can also be used with Ctrl+Alt
-unless it conflicts with a reserved shortcut. Use left Alt on Windows. Sender
+selected Receiver capture mode. The default model shortcut is Ctrl+Alt+backslash.
+Enable keyboard model switching in Receiver to use it.
+
+Choose **App settings → Keyboard shortcuts** on Receiver or **Hotkeys**
+on Sender. Choose modifiers and a key, or select **Off**. Save to apply
+on that PC. The two PCs store their bindings independently. Delete remains
+available on Receiver even if Disarm is unassigned. By default, page and model keys
+also work alone when Receiver has focus outside text fields. Turn off
+**Allow single-key shortcuts** to require modifiers.
+
+Use left Alt on Windows. Sender
 and Windows Receiver shortcuts work out of focus; Linux Receiver shortcuts
 require its window to have focus. The original Windows global Delete stop and
 the focus-dependent Linux Delete are unchanged.

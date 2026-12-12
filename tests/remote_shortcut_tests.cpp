@@ -1,5 +1,6 @@
 // Same protocol lifecycle coverage is kept in Receiver and Sender.
 #include "remote_shortcuts.hpp"
+#include "../src/hotkeys.hpp"
 #include <cstdlib>
 #include <iostream>
 #include <thread>
@@ -11,7 +12,45 @@ void require(bool condition, const char* detail) {
     std::cerr << detail << '\n';
     std::exit(1);
 }
+void binding_tests() {
+    using namespace shortcuts;
+    auto map = defaults();
+    require(validate(map).empty(), "default hotkeys");
+    map[1] = map[0];
+    require(!validate(map).empty(), "duplicate rejected");
+    map[1] = {6, 0x2e};
+    require(!validate(map).empty(), "Delete reserved");
+    map[1] = {0, 'S'};
+    require(!validate(map).empty(), "no bare global keys");
+    map[1] = {6, 'S'};
+    map[2].key = map[3].key = 0;
+    const auto dir = std::filesystem::temp_directory_path() /
+        ("Receiver-hotkeys-" + std::to_string(Clock::now().time_since_epoch().count()));
+    const auto file = dir / "hotkeys.txt";
+    require(save(file, defaults()) && save(file, map), "replace hotkeys");
+    Map result{};
+    bool plain = false;
+    require(load(file, result, plain) && result == map, "reload custom and disabled bindings");
+    require(plain, "single-key preference restored");
+    map[7] = {6, map[6].key};
+    require(!validate(map).empty() && validate(map, false).empty(), "foreground collision policy");
+    require(!save(file, map, true), "prevent ambiguous single keys on disk");
+    require(save(file, map, false) && load(file, result, plain) && !plain && result == map,
+            "modifier-only setting persists");
+    {
+        std::ofstream old(file);
+        old << "hotkeys-v1\n";
+        for (auto row : rows) old << int(row.action) << ' ' << row.initial.mods << ' ' << row.initial.key << '\n';
+    }
+    require(load(file, result, plain) && plain && result == defaults(), "upgrade original shortcuts");
+    map = result;
+    std::ofstream(file) << "hotkeys-v1\n2 3 65";
+    require(!load(file, result, plain) && result == map, "ignore partial file");
+    std::filesystem::remove(file);
+    std::filesystem::remove(dir);
+}
 void codec_tests() {
+    binding_tests();
     const Key key{};
     const auto encoded = encode({Type::request, Action::test, Outcome::none, 9, 10, 11}, key);
     require(bool(encoded), "test request encoded");
