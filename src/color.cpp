@@ -2,8 +2,65 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
+
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+namespace {
+// Each lane holds one pixel. Keep the operation order of the scalar HSV tables,
+// including red-first ties, the wrap at 360 and the zero denominators.
+inline __m128 choose(__m128 mask, __m128 yes, __m128 no) {
+    return _mm_or_ps(_mm_and_ps(mask, yes), _mm_andnot_ps(mask, no));
+}
+
+template <bool rgb>
+int match_four(const uint8_t* p, const receiver::ColorSettings& s) {
+    const auto byte = _mm_set1_epi32(255);
+    __m128i packed;
+    if constexpr (rgb) {
+        // Exactly 12 bytes, even at the end of the last row.
+        int tail;
+        std::memcpy(&tail, p + 8, 4);
+        auto bytes = _mm_unpacklo_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i*>(p)),
+                                        _mm_cvtsi32_si128(tail));
+        auto pairs = _mm_unpacklo_epi32(bytes, _mm_srli_si128(bytes, 3));
+        auto last = _mm_srli_si128(bytes, 6);
+        packed = _mm_unpacklo_epi64(pairs, _mm_unpacklo_epi32(last, _mm_srli_si128(last, 3)));
+    } else {
+        packed = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
+    }
+    const auto first = _mm_cvtepi32_ps(_mm_and_si128(packed, byte));
+    const auto g = _mm_cvtepi32_ps(_mm_and_si128(_mm_srli_epi32(packed, 8), byte));
+    const auto third = _mm_cvtepi32_ps(_mm_and_si128(_mm_srli_epi32(packed, 16), byte));
+    const auto r = rgb ? first : third, b = rgb ? third : first;
+    const auto hi = _mm_max_ps(r, _mm_max_ps(g, b));
+    const auto delta = _mm_sub_ps(hi, _mm_min_ps(r, _mm_min_ps(g, b)));
+    const auto value = _mm_mul_ps(hi, _mm_set1_ps(100.f / 255.f));
+    auto valid = _mm_and_ps(_mm_cmpge_ps(value, _mm_set1_ps(s.min_v)),
+                            _mm_cmple_ps(value, _mm_set1_ps(s.max_v)));
+    const auto one = _mm_set1_ps(1);
+    const auto sat = _mm_div_ps(_mm_mul_ps(delta, _mm_set1_ps(100)), _mm_max_ps(hi, one));
+    valid = _mm_and_ps(valid, _mm_and_ps(_mm_cmpge_ps(sat, _mm_set1_ps(s.min_s)),
+                                         _mm_cmple_ps(sat, _mm_set1_ps(s.max_s))));
+    if (!_mm_movemask_ps(valid))
+        return 0;
+    const auto red = _mm_cmpeq_ps(hi, r), green = _mm_cmpeq_ps(hi, g);
+    const auto numerator = choose(red, _mm_sub_ps(g, b), choose(green, _mm_sub_ps(b, r), _mm_sub_ps(r, g)));
+    const auto base = _mm_andnot_ps(red, choose(green, _mm_set1_ps(2), _mm_set1_ps(4)));
+    auto hue = _mm_mul_ps(_mm_add_ps(_mm_div_ps(numerator, _mm_max_ps(delta, one)), base), _mm_set1_ps(60));
+    const auto zero = _mm_setzero_ps();
+    hue = _mm_add_ps(hue, _mm_and_ps(_mm_cmplt_ps(hue, zero), _mm_set1_ps(360)));
+    auto lower = _mm_cmpge_ps(hue, _mm_set1_ps(s.min_h));
+    if (s.max_h == 360)
+        lower = _mm_or_ps(lower, _mm_cmpeq_ps(hue, zero));
+    const auto upper = _mm_cmple_ps(hue, _mm_set1_ps(s.max_h));
+    const auto match = s.min_h <= s.max_h ? _mm_and_ps(lower, upper) : _mm_or_ps(lower, upper);
+    return _mm_movemask_ps(_mm_and_ps(match, valid));
+}
+} // namespace
+#endif
 
 namespace receiver {
 void ColorMatcher::update_thresholds(const ColorSettings& s) {
@@ -58,7 +115,13 @@ std::shared_ptr<const ColorMask> ColorMatcher::build(const Frame& frame, const C
     if (!h.width || !h.height || h.width > 1024 || h.height > 1024 || (h.format != 1 && h.format != 2) ||
         h.bytes != pixels * channels || frame.pixels.size() < h.bytes)
         throw std::runtime_error("HSV targeting requires a complete RGB or BGRA frame");
+#if defined(__SSE2__) || defined(_M_X64)
+    // Only short row tails need the scalar lookup tables.
+    if (h.width % 4)
+        update_thresholds(s);
+#else
     update_thresholds(s);
+#endif
     std::shared_ptr<ColorMask> mask;
     for (auto& slot : pool_)
         if (!slot || slot.use_count() == 1) {
@@ -81,7 +144,14 @@ std::shared_ptr<const ColorMask> ColorMatcher::build(const Frame& frame, const C
         for (int x = 0; x < h.width; x += 64) {
             uint64_t bits = 0;
             const int extent = std::min(64, h.width - x);
-            for (int bit = 0; bit < extent; ++bit, p += channels) {
+            int bit = 0;
+#if defined(__SSE2__) || defined(_M_X64)
+            for (; bit + 4 <= extent; bit += 4, p += 4 * channels) {
+                const auto matches = channels == 4 ? match_four<false>(p, s) : match_four<true>(p, s);
+                bits |= uint64_t(matches) << bit;
+            }
+#endif
+            for (; bit < extent; ++bit, p += channels) {
                 const int r = p[red], g = p[1], b = p[blue];
                 const int hi = std::max({r, g, b}), delta = hi - std::min({r, g, b});
                 const auto [min_delta, max_delta] = saturation_ranges_[hi];
