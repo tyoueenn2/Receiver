@@ -102,6 +102,22 @@ void yolo_decode_edges() {
     CHECK(detections[2].cls == 1 && detections[2].x == 255.5f &&
           detections[2].score == settings.confidence);
 
+    // Four simultaneous winners, including a tie, a threshold hit, an
+    // infinite score next to finite scores, and a finite out-of-range winner.
+    for (int i = 0; i < 4; ++i) {
+        at(0, i) = 32.f + 8.f * i;
+        at(1, i) = 32;
+        at(2, i) = at(3, i) = 1;
+        at(4, i) = settings.confidence;
+        at(5, i) = i == 0 ? settings.confidence : .77f;
+        at(6, i) = i == 1 ? std::numeric_limits<float>::infinity() : i == 2 ? .99f : i == 3 ? 1.1f : 0;
+    }
+    const auto mixed = decode_yolo(logits, count, classes, 320, 320, 320, settings);
+    CHECK(mixed.size() == 5);
+    CHECK(mixed[0].cls == 2 && mixed[0].x == 47.5f);
+    CHECK(mixed[2].cls == 1 && mixed[2].x == 39.5f);
+    CHECK(mixed[3].cls == 0 && mixed[3].x == 31.5f);
+
     // One stronger candidate leaves only 999 slots for equal-score rows.
     constexpr int dense_count = 1003;
     std::vector<float> dense(5 * dense_count);

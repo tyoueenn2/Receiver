@@ -5,6 +5,9 @@
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
 namespace receiver {
 void MotionTracker::reset() {
     previous_ = {};
@@ -115,25 +118,46 @@ std::vector<Detection> decode_yolo(std::span<const float> out, int count, int nc
     constexpr int block_size = 256;
     constexpr int nms_limit = 1000;
     candidates.reserve(size_t(std::min(count, nms_limit)));
-    struct ClassScore {
-        float score;
-        int cls;
-    };
-    std::array<ClassScore, block_size> best;
+    std::array<float, block_size> scores;
+    std::array<int, block_size> labels;
     // Use a strict comparison to keep the first class on ties while admitting
     // scores exactly at the confidence threshold.
     const float minimum = std::max(-1.f, std::nextafter(s.confidence, -std::numeric_limits<float>::infinity()));
     for (int offset = 0; offset < count;) {
         const int length = std::min(block_size, count - offset);
-        std::fill_n(best.begin(), length, ClassScore{minimum, -1});
+        std::fill_n(scores.begin(), length, minimum);
+        std::fill_n(labels.begin(), length, -1);
         // Each class row is contiguous in the raw tensor. Process a tile of
         // candidates at a time so their best scores stay hot in cache.
         auto scan = [&](int cls) {
             const float* row = out.data() + (size_t(cls) + 4) * count + offset;
-            for (int i = 0; i < length; ++i) {
+            int i = 0;
+#if defined(__SSE2__) || defined(_M_X64)
+            // Keep the first winner on ties. The finite upper bound rejects
+            // positive infinity while preserving the scalar handling of scores > 1.
+            const auto upper = _mm_set1_ps(std::numeric_limits<float>::max());
+            const auto label = _mm_set1_epi32(cls);
+            for (; i + 4 <= length; i += 4) {
+                const auto values = _mm_loadu_ps(row + i);
+                const auto previous = _mm_loadu_ps(scores.data() + i);
+                const auto better = _mm_cmpgt_ps(values, previous);
+                if (!_mm_movemask_ps(better))
+                    continue;
+                const auto valid = _mm_and_ps(better, _mm_cmple_ps(values, upper));
+                _mm_storeu_ps(scores.data() + i, _mm_or_ps(_mm_and_ps(valid, values),
+                                                          _mm_andnot_ps(valid, previous)));
+                auto* dest = reinterpret_cast<__m128i*>(labels.data() + i);
+                const auto mask = _mm_castps_si128(valid);
+                _mm_storeu_si128(dest, _mm_or_si128(_mm_and_si128(mask, label),
+                                                     _mm_andnot_si128(mask, _mm_loadu_si128(dest))));
+            }
+#endif
+            for (; i < length; ++i) {
                 const float score = row[i];
-                if (score > best[i].score && std::isfinite(score))
-                    best[i] = {score, cls};
+                if (score > scores[i] && std::isfinite(score)) {
+                    scores[i] = score;
+                    labels[i] = cls;
+                }
             }
         };
         if (s.classes.empty()) {
@@ -144,7 +168,8 @@ std::vector<Detection> decode_yolo(std::span<const float> out, int count, int nc
                 scan(cls);
         }
         for (int j = 0; j < length; ++j) {
-            auto [score, cls] = best[j];
+            const auto score = scores[j];
+            const int cls = labels[j];
             if (cls < 0 || score > 1)
                 continue;
             const size_t i = size_t(offset + j);

@@ -95,6 +95,49 @@ void matching() {
     invalid.pixels.resize(1);
     rejects([&] { matcher.build(invalid, s); });
 }
+void packed_pixels_match_one_pixel_rows() {
+    ColorMatcher matcher;
+    ColorSettings settings;
+    for (int format : {1, 2}) {
+        for (int width : {4, 5, 6, 7, 63, 64, 65, 68}) {
+            // Identical bytes in a one-pixel-wide image exercise the scalar path.
+            auto packed = image(width, 13, format);
+            auto scalar = image(1, width * 13, format);
+            packed.pixels.resize(packed.header.bytes);
+            packed.pixels.shrink_to_fit();
+            uint32_t state = 42;
+            for (auto& byte : packed.pixels) {
+                state = state * 1664525u + 1013904223u;
+                byte = uint8_t(state >> 24);
+            }
+            pixel(packed, 0, 0, 251, 141, 17);
+            pixel(packed, 1, 0, 0, 0, 0);
+            pixel(packed, 2, 0, 255, 255, 0);
+            pixel(packed, 3, 0, 0, 255, 255);
+            scalar.pixels = packed.pixels;
+            auto compare = [&] {
+                const auto a = matcher.build(packed, settings);
+                const auto b = matcher.build(scalar, settings);
+                CHECK(a->count == b->count);
+                for (int y = 0; y < 13; ++y)
+                    for (int x = 0; x < width; ++x) {
+                        const auto word = a->bits[y * ((width + 63) / 64) + x / 64];
+                        CHECK(((word >> (x % 64)) & 1) == b->bits[y * width + x]);
+                    }
+            };
+            settings = {};
+            compare();
+            settings.min_h = 60;
+            settings.max_h = 180;
+            settings.min_s = settings.min_v = 0;
+            compare();
+            settings.min_h = settings.max_h = (124.f / 234.f) * 60;
+            settings.min_s = settings.max_s = 23'400.f / 251.f;
+            settings.min_v = settings.max_v = 251.f * (100.f / 255.f);
+            compare();
+        }
+    }
+}
 void fractional_thresholds() {
     ColorMatcher matcher;
     for (int format : {1, 2}) {
@@ -372,6 +415,7 @@ int main() {
     try {
         matching();
         fractional_thresholds();
+        packed_pixels_match_one_pixel_rows();
         regions_and_offsets();
         controller_modes();
         trigger_geometry();
