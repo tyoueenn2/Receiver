@@ -54,6 +54,7 @@ class Peer {
     std::vector<uint16_t> requests;
     int rate = -1;
     bool acknowledge_rate = false;
+    bool extended = false;
     bool frames = false;
     uint64_t stats_token = 0;
     std::optional<receiver_stats_wire::Sample> stats;
@@ -89,6 +90,13 @@ class Peer {
                 rate = request->fps;
                 if (acknowledge_rate)
                     CHECK(socket.send(stream_rate::encode(*request, true), target_));
+                continue;
+            }
+            if (n == 16 && !std::memcmp(packet.data(), "UVT1", 4)) {
+                if (be64(packet.data() + 8) == session) {
+                    CHECK(be32(packet.data() + 4) == 0x01030000u);
+                    extended = true;
+                }
                 continue;
             }
             if (n != 24 || be64(packet.data() + 8) != session)
@@ -307,6 +315,7 @@ void synchronization() {
         peer.poll();
         return peer.requests.size() >= 2;
     }); // First request can be lost.
+    CHECK(peer.extended);
     CHECK(std::all_of(peer.requests.begin(), peer.requests.end(), [](auto size) { return size == 160; }));
     peer.frames = true;
     until(app, "a synchronized 160px preview", [&] {

@@ -54,3 +54,18 @@ models/         Sample model and metadata
 profiles/       Example settings
 integrations/   Raspberry Pi integration assets
 ```
+
+## Optional video transport
+
+BGRA remains the default. Choose RGB565 or JPEG 98 in FrameSender or use
+`--pixel-format rgb565` or `--pixel-format jpeg98`. Receiver accepts both automatically.
+For encoded replay, pass `--rgb565` or `--jpeg98` with `--raw FILE` to tools/test_sender.py.
+Upgrade Receiver first. With an older peer Sender uses BGRA until it receives
+the session capability. Both options are lossy. Check color masks and model
+accuracy with your actual images.
+
+The native builds fetch pinned libjpeg-turbo 3.1.3 and link it statically.
+Install NASM on x86 for SIMD acceleration. To build offline, set
+`-DUVF_TURBO_SOURCE=/path/to/libjpeg-turbo-3.1.3` to an extracted source tree.
+This software is based in part on the work of the Independent JPEG Group.
+See [libjpeg-turbo notices](docs/libjpeg-turbo-LICENSE.md).

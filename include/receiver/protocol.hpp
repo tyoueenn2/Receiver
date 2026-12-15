@@ -93,6 +93,8 @@ struct ReassemblyStats {
              pool_drops = 0, oversized = 0;
 };
 class Reassembler {
+    struct CodecState;
+    std::unique_ptr<CodecState> codec_;
     struct Slot {
         std::shared_ptr<Frame> frame;
         std::array<uint8_t, max_fragments> seen{};
@@ -107,6 +109,7 @@ class Reassembler {
 
   public:
     ReassemblyStats stats;
+    ~Reassembler();
     explicit Reassembler(const std::atomic<std::shared_ptr<FrameMemoryResource>>* memory = nullptr);
     void reset(uint64_t session);
     void expire(int64_t now);

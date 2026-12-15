@@ -16,9 +16,14 @@ CLICK_ACK = struct.Struct('!4sBBBBQQIIQHHI')
 
 def fragments(pixels, width, height, session, sequence, stamp=None, pixel_format=1, datagram_size=1400):
     stride = datagram_size - FRAME.size
-    if not (1 <= width <= 1024 and 1 <= height <= 1024 and pixel_format in (1, 2) and 1024 <= stride <= 1352):
+    if not (1 <= width <= 1024 and 1 <= height <= 1024 and pixel_format in (1, 2, 3, 4) and 1024 <= stride <= 1352):
         raise ValueError('Invalid dimensions, format, or datagram size')
-    size = width * height * (3 if pixel_format == 1 else 4)
+    if pixel_format == 4:
+        size = len(pixels)
+        if not 4 <= size <= 4194304 or pixels[:2] != b'\xff\xd8' or pixels[-2:] != b'\xff\xd9':
+            raise ValueError('Invalid JPEG payload')
+    else:
+        size = width * height * {1: 3, 2: 4, 3: 2}[pixel_format]
     if len(pixels) != size or not session:
         raise ValueError('Wrong pixel buffer length or zero session')
     stamp = time.perf_counter_ns() if stamp is None else stamp

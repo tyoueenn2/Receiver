@@ -806,6 +806,9 @@ void App::receive_loop() {
         }
         completed = replaced = 0;
         if (size && (size != requested_size || now - last_resolution >= 250'000'000)) {
+            std::array<uint8_t, 16> formats{'U','V','T','1',1,3};
+            put64(formats.data()+8, session);
+            socket.send(formats, peer);
             auto request = encode_resolution_request(session, uint16_t(size), uint16_t(size));
             if (socket.send(request, peer)) {
                 requested_size = size;

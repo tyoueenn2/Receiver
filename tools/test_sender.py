@@ -134,17 +134,26 @@ def main():
     p.add_argument('--host', default='127.0.0.1'); p.add_argument('--port', type=int, default=5000)
     p.add_argument('--width', type=int, default=320); p.add_argument('--height', type=int, default=320)
     p.add_argument('--fps', type=float, default=120); p.add_argument('--seconds', type=float, default=30)
-    p.add_argument('--raw', type=Path); p.add_argument('--bgra', action='store_true')
+    p.add_argument('--raw', type=Path)
+    formats = p.add_mutually_exclusive_group()
+    formats.add_argument('--bgra', action='store_true')
+    formats.add_argument('--rgb565', action='store_true', help='--raw contains little-endian RGB565')
+    formats.add_argument('--jpeg98', action='store_true', help='--raw contains a complete baseline 4:2:0 JPEG')
     p.add_argument('--loss', type=float, default=0); p.add_argument('--duplicate', type=float, default=0)
     p.add_argument('--reorder', action='store_true'); p.add_argument('--clock-offset-ms', type=float, default=0)
     p.add_argument('--stamp-delay-ms', type=float, default=0)
     a = p.parse_args()
     if not (1 <= a.width <= 1024 and 1 <= a.height <= 1024 and 1 <= a.fps <= 1000 and 0 <= a.loss <= 1 and 0 <= a.duplicate <= 1):
         p.error('Invalid dimensions, FPS, or fault probabilities')
-    fmt = 2 if a.bgra else 1
+    fmt = 4 if a.jpeg98 else 3 if a.rgb565 else 2 if a.bgra else 1
+    if fmt > 2 and not a.raw:
+        p.error('Encoded replay needs --raw FILE')
     pixels = a.raw.read_bytes() if a.raw else None
-    if pixels is not None and len(pixels) != a.width * a.height * (4 if a.bgra else 3):
-        p.error('Raw file length does not match dimensions/format')
+    if pixels is not None:
+        try:
+            next(fragments(pixels, a.width, a.height, 1, 0, pixel_format=fmt))
+        except ValueError as exc:
+            p.error(str(exc))
     sender = Sender(a.host, a.port, a.width, a.height, a.fps, pixels, fmt, a.loss, a.duplicate, a.reorder, a.clock_offset_ms, a.stamp_delay_ms).start()
     try:
         time.sleep(a.seconds)

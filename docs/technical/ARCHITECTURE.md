@@ -194,31 +194,50 @@ device while its USB endpoint is still unavailable. See [LAN discovery setup](DI
 
 ### UVF1 raw frames and clock synchronization
 
-UVF1 uses the existing 48-byte header followed by raw RGB24 or BGRA32 data:
+UVF1 uses the existing 48-byte header followed by one fragment of the selected payload:
 
 | Offset | Bytes | Field |
 |---:|---:|---|
 | 0 | 4 | ASCII `UVF1` |
 | 4 | 1 | Version 1 |
-| 5 | 1 | Format: 1 RGB24, 2 BGRA32 |
+| 5 | 1 | Format: 1 RGB24, 2 BGRA32, 3 RGB565, 4 JPEG 98 |
 | 6 | 2 | Header length 48 |
 | 8 | 8 | Nonzero sender session |
 | 16 | 4 | Frame sequence modulo 2^32 |
 | 20 | 8 | Sender monotonic capture time, ns |
 | 28 | 2 | Width |
 | 30 | 2 | Height |
-| 32 | 4 | Complete raw frame length |
+| 32 | 4 | Complete encoded frame length |
 | 36 | 2 | Fragment index |
 | 38 | 2 | Fragment count |
 | 40 | 4 | Payload byte offset |
 | 44 | 2 | Fragment stride |
 | 46 | 2 | Reserved, zero |
-| 48 | variable | Raw image bytes |
+| 48 | variable | Encoded payload bytes |
 
 Rows are tightly packed, top to bottom, with dimensions from 1 to 1024.
-Payload size is `width × height × channels`. Pixel format 1 uses three
+For the original formats, payload size is `width × height × channels`. Pixel format 1 uses three
 bytes per pixel in RGB order. Format 2 uses four in BGRA order. Alpha is
 carried and ignored by inference.
+
+
+### Optional compressed frames
+
+The 48-byte UVF1 header and UVN1 crop request stay unchanged. A capable Receiver
+also sends a 16-byte UVT1 datagram alongside UVN1 roughly every 250 ms.
+Bytes 0–3 are ASCII UVT1, byte 4 is 1, byte 5 is 3 (bits 0 and 1 together),
+bytes 6–7 are zero and bytes 8–15 are the current big-endian session ID.
+Only this exact advertisement on the connected control endpoint enables extended
+transmission for one second. Unrecognized or missing capabilities leave the
+Sender on BGRA for either extended selection. Raw selections never change.
+
+- Format 3 is RGB565, two bytes per pixel, little-endian, red in bits 15–11,
+  green in 10–5, blue in 4–0. Expand with zero low bits.
+- Format 4 is one complete baseline 8-bit JPEG per frame, 4:2:0, Sender quality 98.
+  The encoded byte count must be at most 4 MiB. Receiver checks declared dimensions,
+  sampling, JPEG boundaries and decoder status. Bad frames do not replace good frames.
+- Fragment lengths and counts use encoded bytes. Capture size and timestamp
+  describe the original crop. Both formats decode to RGB24 before publication.
 
 The fragment equations use frame length `N`, stride `S` in 1,024–1,352,
 and zero-based index `i`.

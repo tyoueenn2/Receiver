@@ -1,4 +1,5 @@
 #include "receiver/protocol.hpp"
+#include "transport_codec.hpp"
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
@@ -36,10 +37,10 @@ std::optional<FrameHeader> parse_frame(Bytes p) {
     h.offset = be32(b + 40);
     h.stride = be16(b + 44);
     if (!h.session || !h.width || !h.height || h.width > 1024 || h.height > 1024 ||
-        (h.format != 1 && h.format != 2))
+        h.format < 1 || h.format > uvf::jpeg98)
         return {};
-    const uint32_t expected = uint32_t(h.width) * h.height * (h.format == 1 ? 3 : 4);
-    if (h.bytes != expected || h.stride < 1024 || h.stride > 1352 ||
+    const uint32_t expected = uint32_t(h.width) * h.height * (h.format == 1 ? 3 : h.format == 2 ? 4 : 2);
+    if ((h.format == uvf::jpeg98 ? (h.bytes < 4 || h.bytes > max_frame_bytes) : h.bytes != expected) || h.stride < 1024 || h.stride > 1352 ||
         h.count != (h.bytes + h.stride - 1) / h.stride || h.count > max_fragments || h.index >= h.count ||
         h.offset != uint32_t(h.index) * h.stride)
         return {};
@@ -65,6 +66,11 @@ std::array<uint8_t, 48> encode_frame(const FrameHeader& h) {
     put16(p.data() + 44, h.stride);
     return p;
 }
+struct Reassembler::CodecState {
+    uvf::Decoder decoder;
+    std::vector<uint8_t> payload;
+};
+Reassembler::~Reassembler() = default;
 Reassembler::Reassembler(const std::atomic<std::shared_ptr<FrameMemoryResource>>* memory)
     : frame_memory_(memory) {
     for (auto& p : pool_)
@@ -154,6 +160,21 @@ std::shared_ptr<const Frame> Reassembler::accept(Bytes p, int64_t now) {
     if (slot->received != h.count)
         return {};
     auto result = slot->frame;
+    if (h.format == uvf::rgb565 || h.format == uvf::jpeg98) {
+        // Preserve the pool's allocation (including pinned buffers) for downstream consumers.
+        if (!codec_) codec_ = std::make_unique<CodecState>();
+        auto& [decoder, payload] = *codec_;
+        payload.assign(result->pixels.begin(), result->pixels.begin() + h.bytes);
+        if (!decoder.decode(payload, h.width, h.height, h.format, result->pixels)) {
+            *slot = {};
+            ++stats.invalid;
+            return {};
+        }
+        result->header.format = 1;
+        result->header.bytes = uint32_t(h.width) * h.height * 3;
+        result->header.index = result->header.offset = 0;
+        result->header.count = uint16_t((result->header.bytes + h.stride - 1) / h.stride);
+    }
     result->complete_ns = now;
     completed_ = h.sequence;
     have_completed_ = true;
