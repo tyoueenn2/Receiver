@@ -91,6 +91,7 @@ void App::start(const Settings& settings, bool simulated, bool calibration_only)
         std::lock_guard lock(mutex_);
         settings_ = settings;
         stats_ = {};
+        timing_count_ = 0;
         stats_.running = true;
         stats_.calibration_only = calibration_only;
         stats_.status = "Starting";
@@ -117,6 +118,7 @@ void App::start(const Settings& settings, bool simulated, bool calibration_only)
         action_latched_ = false;
         pending_model_.reset();
         pending_benchmark_.reset();
+        benchmark_frame_.reset();
         benchmark_cancel_ = false;
         stats_.model_loading = !simulated && !calibration_only && settings.color.mode != 1;
         stop_ = false;
@@ -179,6 +181,7 @@ void App::stop() {
         stats_.model_loading = stats_.benchmarking = false;
         if (stream_test_)
             finish_stream_test_locked("Session stopped.");
+        benchmark_frame_.reset();
         pending_model_.reset();
         pending_benchmark_.reset();
         latest_.reset();
@@ -265,7 +268,12 @@ void App::configure(const Settings& s, bool reload_model) {
             stats_.model_loading = true;
             stats_.model_error.clear();
             stats_.model_message = "Loading selected model";
-            stats_.benchmark = {};
+            // Applying just the recommended resolution must leave the other rows available.
+            auto resized = settings_;
+            resized.input_size = stats_.benchmark.recommended_size;
+            resized.auto_size = false;
+            if (reload_model || model_settings_changed(s, resized))
+                stats_.benchmark = {};
             stats_.stream_report = {};
             stats_.armed = stats_.active = false;
             ++epoch_;
@@ -293,6 +301,9 @@ void App::configure(const Settings& s, bool reload_model) {
                 preview_ = {};
             if (s.collection != settings_.collection)
                 clear_collection_locked();
+            if (s.inference_fps != settings_.inference_fps || s.max_age_ms != settings_.max_age_ms ||
+                s.color.mode != settings_.color.mode)
+                timing_count_ = 0;
             settings_ = s;
             ++epoch_;
             result_.reset();
@@ -317,8 +328,9 @@ void App::benchmark(PerformanceGoal goal) {
         throw std::runtime_error("Wait for the current move to finish before benchmarking");
     if (stop_ || simulated_ || settings_.color.mode == 1 || stats_.model_loading || stats_.benchmarking)
         throw std::runtime_error("Start a real model and wait for loading to finish before benchmarking");
-    if (!latest_ && !preview_.frame)
-        throw std::runtime_error("Receive a picture with preview on before benchmarking");
+    benchmark_frame_ = latest_ ? latest_ : result_ ? result_->frame : preview_.frame;
+    if (!benchmark_frame_)
+        throw std::runtime_error("Waiting for a benchmark frame");
     stats_.armed = stats_.active = false;
     ++epoch_;
     result_.reset();
@@ -617,6 +629,7 @@ void App::receive_loop() {
                         next_network_update = now;
                         std::lock_guard lock(mutex_);
                         clock_.reset();
+                        timing_count_ = 0;
                         cursor_received_ = 0;
                         cursor_sample_ = {};
                         calibration_frame_.reset();
@@ -755,6 +768,7 @@ void App::receive_loop() {
             sender_seen_ = 0;
             std::lock_guard lock(mutex_);
             stats_.active = false;
+            timing_count_ = 0;
             ++epoch_;
             result_.reset();
             cancel_move_locked();
@@ -961,7 +975,7 @@ void App::inference_loop() {
             requested = pending_model_;
             goal = pending_benchmark_;
             if (goal)
-                sample = latest_ ? latest_ : preview_.frame;
+                sample = std::move(benchmark_frame_);
         }
         if ((requested || goal) && pipeline) {
             pipeline->discard();
@@ -983,6 +997,7 @@ void App::inference_loop() {
                 {
                     std::lock_guard lock(mutex_);
                     publish(config, std::move(memory));
+                    timing_count_ = 0;
                     pending_model_.reset();
                     ++epoch_;
                     result_.reset();
@@ -1011,8 +1026,20 @@ void App::inference_loop() {
             try {
                 if (!sample)
                     throw std::runtime_error("No benchmark picture available");
-                auto report = benchmark_model(settings(), *sample, backend_factory_, *goal, progress,
+                const auto config = settings();
+                std::vector<TimingSample> timings;
+                {
+                    std::lock_guard lock(mutex_);
+                    const size_t count = std::min(timing_count_, timing_history_.size());
+                    timings.reserve(count);
+                    for (size_t i = timing_count_ - count; i < timing_count_; ++i)
+                        timings.push_back(timing_history_[i % timing_history_.size()]);
+                }
+                auto report = benchmark_model(config, *sample, backend_factory_, *goal, progress,
                                               [this] { return stop_.load() || benchmark_cancel_.load(); });
+                benchmark_setup(report, timings, config);
+                if (stop_ || benchmark_cancel_)
+                    throw std::runtime_error("Benchmark cancelled");
                 std::lock_guard lock(mutex_);
                 stats_.benchmark = std::move(report);
                 stats_.model_message = "Benchmark complete.";
@@ -1151,6 +1178,7 @@ void App::inference_loop() {
                                      frame->header.height, cfg.input_size, cfg);
         }
         auto colors = cfg.color.mode ? color_matcher.build(*frame, cfg.color) : nullptr;
+        const auto inference_end = cfg.color.mode == 1 ? now_ns() : post_start;
         auto done = now_ns();
         bool collect = false, buffer = false;
         int64_t request = 0, recording = 0;
@@ -1185,7 +1213,13 @@ void App::inference_loop() {
                     if (buffer || (collect && cfg.collection.auto_label))
                         labels = detections;
                 }
-                result_ = Result{frame, std::move(detections), epoch, ++result_id_, deadline, done, colors};
+                const auto published = now_ns();
+                const double current_age = capture
+                    ? double(published - frame->header.capture_ns) / 1e6
+                    : clock_.estimated_age_ms(frame->header.capture_ns, published);
+                const double inference_age = std::max(0., current_age - double(published - inference_end) / 1e6);
+                result_ = Result{frame, std::move(detections), epoch, ++result_id_, deadline, done, colors,
+                                 inference_age};
                 if (cfg.color.mode != 1) {
                     const auto published_at = now_ns();
                     if (!stats_.detection_frames++)
@@ -1274,6 +1308,7 @@ void App::pi_loop() {
     const uint64_t client = random_id();
     TelemetryGate gate;
     gate.reset(client);
+    uint64_t timed_result = 0;
     uint64_t token = random_id(), last_result = 0, last_epoch = 0, sent_revision = 0;
     uint32_t sequence = uint32_t(random_id());
     int64_t renewal = 0, last_snapshot = 0, last_capability = 0;
@@ -2092,6 +2127,19 @@ void App::pi_loop() {
             cancel_auto_trigger(false);
             stats_.status = "Active - waiting for fresh capture";
         }
+        // Measure the same handoff while disarmed. Do not send synthetic movement for the benchmark.
+        const auto handoff = now_ns();
+        if (result_ && result_->id != timed_result && result_->epoch == epoch_ && result_->deadline) {
+            timed_result = result_->id;
+            const auto& r = *result_;
+            const double pipeline_ms = settings_.frame_source == "local"
+                ? double(handoff - r.frame->header.capture_ns) / 1e6
+                : clock_.estimated_age_ms(r.frame->header.capture_ns, handoff);
+            stats_.prediction_age = {r.capture_to_inference_ms, pipeline_ms};
+            const double upper = settings_.max_age_ms - double(r.deadline - handoff) / 1e6;
+            timing_history_[timing_count_++ % timing_history_.size()] =
+                {r.frame->header.capture_ns, stats_.prediction_age, upper};
+        }
         if (!active || !result_)
             continue;
 
@@ -2316,7 +2364,8 @@ void App::pi_loop() {
         stats_.control_handoff.add(double(now_ns() - r.completed_ns) / 1e6);
         auto correction =
             controller.update(r.detections, r.frame->header.width, r.frame->header.height, settings_,
-                              gate.state, now, physical_motion, r.frame->header.capture_ns, r.colors.get());
+                              gate.state, now, physical_motion, r.frame->header.capture_ns, r.colors.get(),
+                              false, stats_.prediction_age);
         stats_.assist_strength = correction.strength;
         stats_.reacquiring_target = correction.reacquiring;
         if (preview_.frame && preview_.frame->header.sequence == r.frame->header.sequence)

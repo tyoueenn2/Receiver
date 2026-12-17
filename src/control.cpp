@@ -339,7 +339,7 @@ void Controller::reset() {
 
 Correction Controller::update(const std::vector<Detection>& ds, int width, int height, const Settings& s,
                               const Telemetry& limits, int64_t now, MotionEstimate motion, int64_t capture_ns,
-                              const ColorMask* colors, bool target_only) {
+                              const ColorMask* colors, bool target_only, PredictionTiming timing) {
     const float rx = s.reference_x < 0 ? width * .5f : s.reference_x,
                 ry = s.reference_y < 0 ? height * .5f : s.reference_y;
     auto point = [&](const Detection& d) {
@@ -501,7 +501,7 @@ Correction Controller::update(const std::vector<Detection>& ds, int width, int h
     if (!acquired_)
         acquired_ = now;
     if (s.tracking.prediction) {
-        auto predicted = predictor_.update(x, y, stamp, s.tracking);
+        auto predicted = predictor_.update(x, y, stamp, s.tracking, timing);
         x = std::clamp(predicted.first, 0.f, float(width));
         y = std::clamp(predicted.second, 0.f, float(height));
         double distance = std::hypot(x - rx, y - ry);

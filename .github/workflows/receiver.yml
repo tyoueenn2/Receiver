@@ -174,7 +174,7 @@ jobs:
         run: ctest --test-dir build/ci -C ${{ matrix.configuration }} --output-on-failure --no-tests=error --repeat until-fail:10 -R '^receiver_(network_pipeline|process_capture)$' --output-junit network-process-stress.xml
       - name: Repeat reload, settings and preference pipeline stress checks
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
-        run: ctest --test-dir build/ci -C ${{ matrix.configuration }} --output-on-failure --no-tests=error --repeat until-fail:20 -R "receiver_sender_sync|receiver_workflows|receiver_reliability|receiver_class_preference_pipeline|receiver_color_pipeline" --output-junit stress.xml
+        run: ctest --test-dir build/ci -C ${{ matrix.configuration }} --output-on-failure --no-tests=error --repeat until-fail:20 -R "receiver_tracking|receiver_sender_sync|receiver_workflows|receiver_reliability|receiver_class_preference_pipeline|receiver_color_pipeline" --output-junit stress.xml
       - name: Repeat Windows worker cleanup regression
         if: runner.os == 'Windows' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
         run: ctest --test-dir build/ci -C ${{ matrix.configuration }} --output-on-failure --no-tests=error --repeat until-fail:3 -R "^receiver_model_faults$" --output-junit worker-cleanup.xml
@@ -224,7 +224,7 @@ jobs:
       - run: ctest --test-dir build/sanitized --output-on-failure --no-tests=error --output-junit junit.xml
       - name: Repeat the sanitized workflow and network checks
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
-        run: ctest --test-dir build/sanitized --output-on-failure --no-tests=error --repeat until-fail:10 -R "receiver_sender_sync|receiver_workflows|receiver_reliability|receiver_class_preference_pipeline|receiver_color_pipeline" --output-junit stress.xml
+        run: ctest --test-dir build/sanitized --output-on-failure --no-tests=error --repeat until-fail:10 -R "receiver_tracking|receiver_sender_sync|receiver_workflows|receiver_reliability|receiver_class_preference_pipeline|receiver_color_pipeline" --output-junit stress.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:

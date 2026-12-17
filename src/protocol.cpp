@@ -195,6 +195,12 @@ bool ClockSync::observe(int64_t t0, int64_t t1, int64_t t2, int64_t t3) {
     updated_ = t3;
     return true;
 }
+double ClockSync::estimated_age_ms(int64_t capture, int64_t now) const {
+    if (!synchronized(now))
+        return 0;
+    const long double offset = (static_cast<long double>(lower_) + upper_) / 2;
+    return std::max(0., double(static_cast<long double>(now) - capture + offset) / 1e6);
+}
 std::optional<int64_t> ClockSync::age_upper(int64_t capture, int64_t now) const {
     if (capture < 0 || !synchronized(now))
         return {};

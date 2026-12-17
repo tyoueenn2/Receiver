@@ -6,6 +6,129 @@
 #include <filesystem>
 #include <stdexcept>
 namespace receiver {
+PredictionReport benchmark_prediction(std::span<const TimingSample> samples, const TrackingSettings& current) {
+    // Replay known paths at the actual capture cadence. A single benchmark image
+    // cannot provide ground truth for motion, so never score detections from it.
+    PredictionReport report;
+    std::vector<double> ages;
+    for (const auto& sample : samples) {
+        if (sample.capture_ns <= 0 || !std::isfinite(sample.age.pipeline_ms) ||
+            sample.age.pipeline_ms <= 0)
+            return {};
+        ages.push_back(sample.age.pipeline_ms);
+    }
+    if (ages.size() < 16)
+        return {};
+    std::sort(ages.begin(), ages.end());
+    report.frames = ages.size();
+    report.median_ms = ages[ages.size() / 2];
+    report.p95_ms = ages[size_t(std::ceil(.95 * (ages.size() - 1)))];
+
+    auto score = [&](const TrackingSettings& t) {
+        double error = 0;
+        for (int path = 0; path < 3; ++path) {
+            TargetPredictor predictor;
+            auto position = [path](double seconds) {
+                if (path == 0)
+                    return 240 * seconds;
+                if (path == 1)
+                    return 45 * std::sin(8 * seconds);
+                return 0.; // Still target with detection jitter.
+            };
+            for (size_t i = 0; i < samples.size(); ++i) {
+                const auto& sample = samples[i];
+                const double at = double(sample.capture_ns - samples.front().capture_ns) / 1e9;
+                const float observed = float(position(at) + .6 * std::sin(2.3 * i));
+                const auto estimate = t.prediction
+                    ? predictor.update(observed, 0, sample.capture_ns, t, sample.age).first
+                    : observed;
+                const double horizon = std::max(0., sample.age.pipeline_ms + t.latency_offset_ms);
+                error += std::abs(estimate - position(at + horizon / 1000));
+            }
+        }
+        return error / (3 * samples.size());
+    };
+    auto candidate = current;
+    candidate.prediction = false;
+    report.baseline_px = report.predicted_px = score(candidate);
+    candidate.prediction = true;
+
+    for (int method : {0, 1, 2}) {
+        candidate.prediction_method = method;
+        for (float smoothing : {5.f, 15.f, 30.f, 60.f, 100.f}) {
+            candidate.velocity_smoothing_ms = smoothing;
+            for (float scale : {.5f, .75f, 1.f, 1.25f, 1.5f}) {
+                candidate.lead_multiplier = scale;
+                for (int source : {2, 1}) {
+                    candidate.lead_source = source;
+                    const double error = score(candidate);
+                    if (error < report.predicted_px) {
+                        report.predicted_px = error;
+                        report.enabled = true;
+                        report.source = source;
+                        report.method = method;
+                        report.multiplier = scale;
+                        report.smoothing_ms = smoothing;
+                    }
+                }
+            }
+            if (method != 1)
+                break;
+        }
+    }
+    return report;
+}
+
+void benchmark_setup(BenchmarkReport& report, std::span<const TimingSample> samples, const Settings& s) {
+    report.prediction = benchmark_prediction(samples, s.tracking);
+    report.recommended_age_ms = 0;
+    if (!report.prediction.frames || report.recommended_fps < 1)
+        return;
+
+    // Keep one frame of jitter margin over the measured tail. Never loosen
+    // the user's expiry limit or tighten it across an unmeasured size change.
+    if (report.recommended_size != s.input_size)
+        return;
+    std::vector<double> ages;
+    for (const auto& sample : samples) {
+        if (!std::isfinite(sample.upper_ms) || sample.upper_ms <= 0 || sample.upper_ms > s.max_age_ms)
+            return;
+        ages.push_back(sample.upper_ms);
+    }
+    std::sort(ages.begin(), ages.end());
+    const double tail = ages[size_t(std::ceil(.99 * (ages.size() - 1)))];
+    report.recommended_age_ms = std::min(s.max_age_ms, int(std::ceil(tail + 1000. / report.recommended_fps)));
+}
+
+void apply_recommendation(Settings& s, const BenchmarkReport& report, Recommendation which) {
+    using R = Recommendation;
+    auto apply = [which](R row) { return which == R::all || which == row; };
+    if (apply(R::resolution) && report.recommended_size) {
+        s.auto_size = false;
+        s.input_size = report.recommended_size;
+    }
+    if (apply(R::fps) && report.recommended_size)
+        s.inference_fps = report.recommended_fps;
+    if (apply(R::frame_age) && report.recommended_age_ms)
+        s.max_age_ms = std::min(s.max_age_ms, report.recommended_age_ms);
+    const auto& p = report.prediction;
+    if (!p.frames)
+        return;
+    if (apply(R::prediction)) {
+        s.tracking.prediction = p.enabled;
+        if (p.enabled)
+            s.tracking.lead_source = p.source;
+    }
+    if (!p.enabled)
+        return;
+    if (apply(R::method))
+        s.tracking.prediction_method = p.method;
+    if (apply(R::multiplier))
+        s.tracking.lead_multiplier = p.multiplier;
+    if (p.method == 1 && apply(R::smoothing))
+        s.tracking.velocity_smoothing_ms = p.smoothing_ms;
+}
+
 void recommend_performance(BenchmarkReport& report, PerformanceGoal goal, int max_age_ms) {
     const BenchmarkSample* fastest = nullptr;
     const BenchmarkSample* lowest_latency = nullptr;

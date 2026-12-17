@@ -18,7 +18,8 @@ void TargetPredictor::Axis::update(double observed, double dt) {
 void TargetPredictor::reset() {
     *this = {};
 }
-std::pair<float, float> TargetPredictor::update(float x, float y, int64_t at, const TrackingSettings& s) {
+std::pair<float, float> TargetPredictor::update(float x, float y, int64_t at, const TrackingSettings& s,
+                                                PredictionTiming timing) {
     if (!at_ || at <= at_ || at - at_ > 100'000'000) {
         reset();
         at_ = at;
@@ -51,8 +52,13 @@ std::pair<float, float> TargetPredictor::update(float x, float y, int64_t at, co
         vx /= std::min(count_, history_.size());
         vy /= std::min(count_, history_.size());
     }
-    double dx = vx * s.lead_ms / 1000 * s.lead_multiplier;
-    double dy = vy * s.lead_ms / 1000 * s.lead_multiplier;
+    double lead = s.lead_ms;
+    if (s.lead_source) {
+        const double age = s.lead_source == 1 ? timing.inference_ms : timing.pipeline_ms;
+        lead = std::isfinite(age) && age > 0 ? std::clamp(age + s.latency_offset_ms, 0., 300.) : 0;
+    }
+    double dx = vx * lead / 1000 * s.lead_multiplier;
+    double dy = vy * lead / 1000 * s.lead_multiplier;
     double length = std::hypot(dx, dy);
     if (length > s.max_lead) {
         dx *= s.max_lead / length;

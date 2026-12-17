@@ -241,6 +241,8 @@ int main() {
         CHECK(!clock.age_upper(100, 200));
         CHECK(clock.observe(1'000'000'000, 1'101'000'000, 1'101'100'000, 1'002'100'000));
         auto age = clock.age_upper(1'105'000'000, 1'010'000'000);
+        CHECK(clock.estimated_age_ms(1'105'000'000, 1'010'000'000) == 5);
+        CHECK(clock.estimated_age_ms(1'105'000'000, 5'000'000'000) == 0);
         CHECK(age && *age >= 6'000'000 && *age < 7'000'000);
         CHECK(!clock.age_upper(-1, 1'010'000'000));
         CHECK(!clock.observe(100, 50, 49, 200));
