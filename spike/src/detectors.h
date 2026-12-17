@@ -135,7 +135,7 @@ struct Detector {
         used = min(frames, used + 1);
         fill_n(scores, cueCount, 0.f);
         if (c.measured)
-            measured.process(b, c, scores, emit);
+            measured.process(b, c, s, scores, emit);
         if (c.hz > 0 && c.hz < 23000) {
             float f = tone(b, c.hz), side = (tone(b, c.hz - 400) + tone(b, c.hz + 400)) * .5f;
             float h = c.hz < 11800 ? tone(b, 2 * c.hz) : 0;

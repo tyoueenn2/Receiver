@@ -29,7 +29,7 @@ struct Event {
     bool acoustic = false;
 };
 struct Config {
-    float margin = .75f, opacity = .85f, scale = 1, offset = 0, sensitivity = 1, hz = 0, snr = 6;
+    float margin = .5f, opacity = .85f, scale = 1, offset = 0, sensitivity = 1, hz = 0, snr = 6;
     float threshold[cueCount] = {.6f, .83f, .83f, .83f, .83f, .83f};
     float period[4] = {1, .5, .25, .134};
     int fps = 60, x = 100, y = 100, keys[10] = {6, 7, 8, 9, 10, 11, 106, 107, 108, 109};
@@ -40,7 +40,10 @@ struct Config {
 struct View {
     double left = -1, progress = 0, peek = -1, finish = 0, elapsed = 0, duration = 7;
     string badge = "IDLE";
-    bool impossible = false;
+    bool impossible = false, fuseLimited = false, active = false;
+    double peekAt = 0; // Seconds from this tap, including the configured lead.
+    double countdownFraction() const { return peekAt > 0 ? clamp(peek / peekAt, 0., 1.) : 0.; }
+    int height() const { return !active ? 102 : impossible ? 158 : 268; }
 };
 struct State {
     double alternative = -1; // Later plausible completion for an unresolved tap.
@@ -179,7 +182,16 @@ struct State {
             v.elapsed = max(0., now - start);
             v.progress = min(1., v.elapsed / duration);
             v.finish = max(0., start + duration - now);
-            v.peek = start + duration - c.margin - now;
+            // Compare two absolute deadlines. An estimated cadence alone cannot
+            // establish a last safe start. Never apply the movement lead twice.
+            v.active = !ended && !expired && v.left != 0;
+            double target = start + duration;
+            if (sync >= .8 && fuse >= 0 && fuse - duration < target) {
+                target = fuse - duration;
+                v.fuseLimited = true;
+            }
+            v.peekAt = max(0., target - start - c.margin);
+            v.peek = start + v.peekAt - now;
             earliest = min(earliest, start + duration);
         }
         v.impossible = v.left > 0 && (!livePlant || c.trust) && reliable && !broken && !ambiguous &&
@@ -194,7 +206,8 @@ struct State {
             v.badge = "WIN BY TIME";
         else if (start >= 0)
             v.badge = v.peek <= 0 ? "PEEK NOW"
-                      : !halved && duration == 7 && v.elapsed >= 3.5 - c.margin && v.elapsed < 3.5
+                      : c.marker && !halved && duration == 7 && v.elapsed >= 3.5 - c.margin &&
+                              v.elapsed < 3.5
                           ? "PEEK HALF"
                           : "DEFUSING";
         else if (halved)

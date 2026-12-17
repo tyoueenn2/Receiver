@@ -5,7 +5,7 @@
 // Local UI telemetry only. Never block a render loop on the other process.
 namespace spike_panel {
 struct Stats {
-    float wave[240]{}, age = 0, rtt = 0, confidence = 0, margin = .75f;
+    float wave[240]{}, age = 0, rtt = 0, confidence = 0, margin = .5f;
     uint64_t packets = 0, lost = 0, late = 0;
     bool online = false, synced = false, sim = false;
     int error = 0;

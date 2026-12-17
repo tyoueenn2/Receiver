@@ -6,6 +6,44 @@ int main() {
     Timeline a;
     auto send = [&](double t, Cue k) { a.add({t, k}, c); };
     auto view = [&](double t) { return a.s.view(t, c); };
+    assert(c.margin == .5f && view(0).height() == 102);
+    send(0, Plant);
+    send(35, Full);
+    assert(view(35).peek == 2.5 && view(35).height() == 268 && view(35).fuseLimited);
+    assert(view(36.25).countdownFraction() == .5 && view(37.5).badge == "PEEK NOW");
+    assert(view(40).finish == 2 && view(40).badge == "PEEK NOW");
+    send(41, Short);
+    assert(view(41).peek == 0 && view(41).finish == 3.5);
+    assert(view(45).height() == 102);
+    a = {};
+    send(0, Plant);
+    send(10, Full);
+    assert(view(10).peek == 6.5 && !view(10).fuseLimited);
+    send(12, Full);
+    assert(view(12).peek == 6.5);
+    send(39, Short);
+    assert(view(39).peek == 2);
+    send(43, Short);
+    assert(view(43).height() == 158 && view(43).impossible);
+    a = {};
+    send(0, Short);
+    assert(view(0).peek == 3);
+    a = {};
+    // Neither a late classifier nor a changing lead should move the tap onset.
+    send(0, Plant);
+    send(35, Full);
+    for (float lead : {.4f, .5f, .85f, 1.2f}) {
+        c.margin = lead;
+        auto delayed = view(35.265);
+        assert(abs(delayed.peek - (3. - lead - .265)) < 1e-6);
+        assert(abs(delayed.finish - 6.735) < 1e-6);
+        assert(delayed.countdownFraction() > 0 && delayed.countdownFraction() < 1);
+        assert(view(38).countdownFraction() == 0);
+    }
+    send(38, Clear);
+    assert(!view(38).active && view(38).height() == 102);
+    a = {};
+    c.margin = .75f;
     send(0, Full);
     assert(view(2.75).badge == "PEEK HALF" && view(3.5).badge == "DEFUSING");
     assert(view(6.25).badge == "PEEK NOW" && view(7).progress == 1 &&

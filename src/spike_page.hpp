@@ -118,7 +118,7 @@ class SpikePage {
                         stats.badge, stats.confidence);
             int ms = int(stats.margin * 1000 + .5f);
             ImGui::SetNextItemWidth(250);
-            if (ImGui::SliderInt("Peek margin", &ms, 400, 1200, "%d ms"))
+            if (ImGui::SliderInt("Peek lead", &ms, 400, 1200, "%d ms"))
                 InterlockedExchange(&link.data->marginMs, ms);
             if (ImGui::Button(stats.sim ? "Return to live" : "Start simulation"))
                 InterlockedExchange(&link.data->simulate, 1);

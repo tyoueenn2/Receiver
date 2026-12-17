@@ -16,15 +16,23 @@ The stream is unencrypted and includes all default playback audio, including cal
 
 **Show HUD settings** reopens the drawer. Ctrl+F6 unlocks dragging, Ctrl+F7 toggles visibility, Ctrl+F8 toggles settings and Ctrl+F9 toggles simulation. Use the Global hotkeys section to resolve conflicts or disable shortcuts. Avoid running the original standalone HUD at the same time.
 
-Use **Start simulation**, then F6 to plant and F7 for a full tap. Expect PEEK HALF at 2.75 seconds and PEEK NOW at 6.25 with a 750 ms margin. Silence leaves progress running. HALF EST. means elapsed time alone. A halved re-tap or F9 confirms the checkpoint. F8 simulates a halved tap. F10 clears the attempt and F11 resets the round. Simulation keeps incoming audio separate from the simulated timeline and does not stop transmission.
+Use **Start simulation**, then F6 to plant and F7 for a full tap. With ample fuse time and the default 500 ms lead, expect PEEK HALF at 3.00 seconds and PEEK NOW at 6.50. Silence leaves progress running. Elapsed time alone never confirms half. A halved re-tap or F9 confirms the checkpoint. F8 simulates a halved tap. F10 clears the attempt and F11 resets the round. Simulation keeps incoming audio separate from the simulated timeline and does not stop transmission.
 
 The drawer's audio section shows scores and lets you record or import WAV clips, trim references and replay detections. Public profiles are on by default. See SIGNATURES.md for limitations. Keep live coverage trust off until validated. Settings are written to spike-settings.ini alongside the tracker.
+
+## Reading the four bars
+
+The fuse counts down with permanent 7.0 s and 3.5 s cutoff ticks. A tap adds a shrinking defuse bar, a moving dot approaching the red peek window, and a shrinking final peek countdown. A confirmed time win hides the peek rows. Round end hides all attempt rows.
+
+The final peek deadline is the earlier of the synchronized fuse deadline minus the attempt duration and the tap time plus that duration, minus the configured movement lead once. A deadline already passed at the tap displays NOW. An unsynchronized fuse uses the attempt deadline alone. A full tap with ten seconds on the fuse gives 2.50 seconds until peek at the default lead. A halved tap with ten seconds left gives 3.00 seconds. The optional PEEK HALF warning is separate.
+
+Set Peek lead in Ctrl+F8 between 400 and 1200 ms. Existing saved settings take priority over the new 500 ms default.
 
 ## Interpreting latency
 
 Each 520-byte SUA1 UDP datagram contains 240 signed PCM16 mono samples at 48 kHz (5 ms). At continuous playback this is about 0.83 Mbps before UDP/IP framing. There is no intentional playout delay or retransmission. A bounded capture ring decouples processing from drawing. Late and duplicate packets are discarded. Missing counts sequence gaps, including packets that later arrive out of order.
 
-Audio age estimates the time from the first sample in a block to its arrival at Receiver. It includes capture buffering. The independent audio clock exchange estimates the offset from a round-trip midpoint and refreshes approximately once per second. Until it syncs, the initial estimate excludes transit time. RTT includes scheduling time. These values exclude classification, rendering and display time. The four tap clips took 245–265 ms for classification in offline replay. The HUD uses the estimated original onset. No end-to-end Windows LAN benchmark has been performed.
+Audio age estimates the time from the first sample in a block to its arrival at Receiver. It includes capture buffering. The independent audio clock exchange estimates the offset from a round-trip midpoint and refreshes approximately once per second. Until it syncs, the initial estimate excludes transit time. RTT includes scheduling time. These values exclude classification, rendering and display time. The four tap clips took 250–265 ms for classification in offline replay. The HUD uses the estimated original onset. No end-to-end Windows LAN benchmark has been performed.
 
 ## Source verification
 

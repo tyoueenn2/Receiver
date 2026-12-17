@@ -6,6 +6,43 @@
 #include "../src/wire.h"
 #include <iostream>
 
+// Send only the tracker's own simulated commands, scoped to this test child.
+// Compare relative sizes to work with desktop scaling on the Windows runners.
+static bool checkLayout(DWORD pid, spike_panel::Link& link, int tap) {
+    HWND window = nullptr;
+    while ((window = FindWindowExW(nullptr, window, L"SpikeAudio", nullptr))) {
+        DWORD owner = 0;
+        GetWindowThreadProcessId(window, &owner);
+        if (owner == pid) break;
+    }
+    if (!window) return false;
+    auto height = [&]() {
+        RECT r{};
+        GetClientRect(window, &r);
+        return r.bottom - r.top;
+    };
+    auto command = [&](int id, auto observed) {
+        if (!PostMessageW(window, WM_HOTKEY, id, 0)) return false;
+        const double deadline = clockSec() + 3;
+        spike_panel::Stats stats{};
+        do {
+            Sleep(15);
+            link.exchange(stats, false);
+            if (observed(height(), stats)) return true;
+        } while (clockSec() < deadline);
+        std::cerr << "HUD command " << id << " height " << height() << " state " << stats.badge << '\n';
+        return false;
+    };
+    // Simulation always opens the settings drawer. Close it before measuring.
+    const auto expanded = height();
+    if (!command(9, [&](LONG h, const auto&) { return h > 0 && h < expanded; })) return false;
+    const auto compact = height();
+    if (!command(tap, [&](LONG h, const auto& stats) {
+        return h > 2 * compact && std::string(stats.badge) == "DEFUSING";
+    })) return false;
+    return command(5, [&](LONG h, const auto&) { return h == compact; });
+}
+
 int main(int argc, char** argv) {
     using namespace spike_wire;
     WSADATA wsa{};
@@ -45,7 +82,7 @@ int main(int argc, char** argv) {
             if (report.error) break;
             if (report.online && report.packets >= 3 && report.wave[10] > .24f &&
                 report.sim && abs(report.margin - .85f) < .001f) {
-                ok = true;
+                ok = checkLayout(child.dwProcessId, link, cycle == 0 ? 2 : 3);
                 break;
             }
         }

@@ -12,12 +12,13 @@
 #include <mmsystem.h>
 static bool unlocked = false;
 static float zoom = 1;
+static float hudHeight = 102;
 LRESULT CALLBACK handler(HWND h, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_NCHITTEST && unlocked) {
         POINT p;
         GetCursorPos(&p);
         ScreenToClient(h, &p);
-        if (p.y < 148 * zoom)
+        if (p.y < hudHeight * zoom)
             return HTCAPTION;
     }
     if (msg == WM_MOUSEACTIVATE)
@@ -43,7 +44,9 @@ void drawer(Config &c, Runtime &rt, Simulation &sim, bool &mode, bool &open, Hot
     ui::Text("Cadence %.2f Hz | %s", s.candidate >= 0 ? 1 / c.period[s.candidate] : 0,
              rt.cap.online ? "Connected" : "Reconnecting");
     if (ui::CollapsingHeader("Display & timing", ImGuiTreeNodeFlags_DefaultOpen)) {
-        ui::SliderFloat("Margin (s)", &c.margin, .4, 1.2);
+        int lead = lround(c.margin * 1000);
+        if (ui::SliderInt("Peek lead", &lead, 400, 1200, "%d ms"))
+            c.margin = lead / 1000.f;
         ui::SliderFloat("Opacity", &c.opacity, .2, 1);
         ui::SliderFloat("Scale", &c.scale, .65, 1.8);
         ui::SliderInt("FPS", &c.fps, 15, 144);
@@ -181,6 +184,20 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR args, int) {
         }
         if (done)
             break;
+        State s;
+        {
+            lock_guard l(rt->snapshot);
+            s = rt->state;
+        }
+        double now = clockSec();
+        if (mode) {
+            sim.run(now, c);
+            s = sim.line.s;
+            now = sim.time;
+        } else
+            sim.prev = 0;
+        auto view = s.view(now, c);
+        hudHeight = view.height();
         unlocked = !c.locked;
         DWORD desired = style | (!open && c.locked ? WS_EX_TRANSPARENT : 0);
         if (DWORD(GetWindowLongPtrW(h, GWL_EXSTYLE)) != desired)
@@ -194,7 +211,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR args, int) {
         auto work = mon.rcWork;
         zoom = min(c.scale * GetDpiForWindow(h) / 96.f, (work.right - work.left) / 450.f);
         int width = int(450 * zoom),
-            height = min(int((open ? 700 : 148) * zoom), int(work.bottom - work.top));
+            height = min(int((open ? 700 : hudHeight) * zoom), int(work.bottom - work.top));
         int x = clamp(c.x, int(work.left), int(work.right) - width),
             y = clamp(c.y, int(work.top), int(work.bottom) - height);
         if (width != rect.right - rect.left || height != rect.bottom - rect.top || x != c.x ||
@@ -211,23 +228,11 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR args, int) {
             g_ResizeWidth = g_ResizeHeight = 0;
             CreateRenderTarget();
         }
-        State s;
-        {
-            lock_guard l(rt->snapshot);
-            s = rt->state;
-        }
-        double now = clockSec();
-        if (mode) {
-            sim.run(now, c);
-            s = sim.line.s;
-            now = sim.time;
-        } else
-            sim.prev = 0;
         auto report = rt->cap.snapshot();
         report.sim = mode;
         report.margin = c.margin;
         report.confidence = s.confidence;
-        snprintf(report.badge, sizeof report.badge, "%s", s.view(now, c).badge.c_str());
+        snprintf(report.badge, sizeof report.badge, "%s", view.badge.c_str());
         panel.exchange(report, true);
         if (visible) {
             ImGui_ImplDX11_NewFrame();
@@ -243,11 +248,11 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR args, int) {
                           ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                               ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
             };
-            panel("Spike", 0, 148 * zoom);
-            hud(s, now, c, zoom, mode, rt->cap.online);
+            panel("Spike", 0, hudHeight * zoom);
+            hud(s, view, now, c, zoom, mode, rt->cap.online);
             ui::End();
             if (open) {
-                panel("Settings", 148 * zoom, height);
+                panel("Settings", hudHeight * zoom, height);
                 drawer(c, *rt, sim, mode, open, keys, cal, s);
                 ui::End();
             }
