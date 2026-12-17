@@ -33,6 +33,9 @@ def main():
         'diagnostics': 'Diagnostics',
     }
     pages = list(labels)
+    if sys.platform == "win32":
+        labels["spike"] = "Spike Tracker"
+        pages.insert(pages.index("targeting"), "spike")
     aliases=dict(setup='connections',detect='targeting',mouse='activation',human='movement',
                  saved='profiles',settings='app',hub='diagnostics',targets='targeting',triggerbot='auto-click',
                  **{'mouse-control': 'activation', 'save-images': 'data-capture', 'app-settings': 'app'})

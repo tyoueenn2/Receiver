@@ -69,3 +69,9 @@ Install NASM on x86 for SIMD acceleration. To build offline, set
 `-DUVF_TURBO_SOURCE=/path/to/libjpeg-turbo-3.1.3` to an extracted source tree.
 This software is based in part on the work of the Independent JPEG Group.
 See [libjpeg-turbo notices](docs/libjpeg-turbo-LICENSE.md).
+
+See [YOLO26 compatibility and CPU regression results](docs/yolo26-compatibility.md) for the raw one-to-many path, supported environment, export commands, and verification limits.
+
+## Spike Tracker on Windows
+
+Choose **Session → Spike Tracker** to open the independent HUD for FrameSender audio. See [setup, controls, privacy and latency](docs/SPIKE_TRACKER.md). The Windows GUI build produces spike_tracker.exe and signatures.txt alongside receiver.exe.

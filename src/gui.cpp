@@ -23,6 +23,7 @@
 #include <nlohmann/json.hpp>
 #ifdef _WIN32
 #include "gui_win32.hpp"
+#include "spike_page.hpp"
 #else
 #include "gui_sdl.hpp"
 #endif
@@ -67,6 +68,7 @@ enum class Page {
     preferences,
     auto_click,
     preview,
+    spike,
     capture,
     silent_aim
 };
@@ -91,6 +93,10 @@ constexpr PageInfo settings_pages[] = {
      "Inspect the received image and customize its detection overlays.",
      "show display visual boxes fov circle confidence labels tracers color opacity border font lines detected "
      "targets search area label text size separate window popout detached"},
+#ifdef _WIN32
+    {Page::spike, "spike", "Spike Tracker", "Session",
+     "Monitor Sender audio and timing in a separate HUD.", "audio spike defuse waveform"},
+#endif
     {Page::targeting, "targeting", "Targets", "Controls",
      "Choose what to follow, where to aim, and how to track moving targets.",
      "targeting hsv color hybrid detection confidence class preference preferred head player proximity distance type "
@@ -697,6 +703,9 @@ int run_gui(const std::string& options) {
     float replay_position = 0;
     bool replay_playing = false, replay_simulated = false;
     receiver::gui::PreviewWindow separate_preview;
+#ifdef _WIN32
+    receiver::gui::SpikePage spike;
+#endif
     bool pending_preview_close = false;
     const auto refresh_setup_drafts = [&] {
         model_draft = settings.model;
@@ -1315,7 +1324,7 @@ int run_gui(const std::string& options) {
 
         const float body_height = std::max(100.f, ImGui::GetContentRegionAvail().y);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16, 14));
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8, 4));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8, 2));
         ImGui::BeginChild("Settings navigation", ImVec2(190, body_height), ImGuiChildFlags_Borders);
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##find-settings", "Search settings", settings_search.data(),
@@ -1349,8 +1358,13 @@ int run_gui(const std::string& options) {
             ImGui::PushStyleColor(ImGuiCol_Button,
                                   selected ? ImVec4(.08f, .16f, .25f, 1) : ImVec4(0, 0, 0, 0));
             ImGui::PushStyleColor(ImGuiCol_Text, selected ? style.Colors[ImGuiCol_Text] : muted);
-            if (ImGui::Button(mouse_menu ? "Mouse control" : item->label, ImVec2(-1, 27)))
+            if (ImGui::Button(mouse_menu ? "Mouse control" : item->label, ImVec2(-1, 27))) {
                 page = mouse_menu ? mouse_page : item->page;
+#ifdef _WIN32
+                if (page == Page::spike && !smoke)
+                    spike.open(preferences.apply_setup(previous_settings).sender_ip);
+#endif
+            }
             if (selected) {
                 const auto a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
                 ImGui::GetWindowDrawList()->AddLine(a, ImVec2(a.x, b.y),
@@ -3027,6 +3041,10 @@ int run_gui(const std::string& options) {
                 ImGui::EndTable();
         }
 
+#ifdef _WIN32
+        if (rendered_page == Page::spike)
+            spike.draw(preferences.current.sender_ip);
+#endif
         if (rendered_page == Page::preview) {
 
             const bool columns = ImGui::BeginTable("Preview layout", 2, ImGuiTableFlags_SizingStretchProp);
