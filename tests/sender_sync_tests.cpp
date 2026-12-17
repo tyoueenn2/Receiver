@@ -325,7 +325,7 @@ void synchronization() {
                preview.frame->header.width == 160 && preview.frame->header.format == 2;
     });
 
-    until([&] {
+    until(app, "capture and output timing", [&] {
         peer.poll();
         const auto age = app.stats().prediction_age;
         return age.inference_ms > 0 && age.pipeline_ms >= age.inference_ms;
@@ -338,13 +338,13 @@ void synchronization() {
     s.preview = false;
     app.configure(s);
     const auto before = app.stats().inferred;
-    until([&] {
+    until(app, "disarmed benchmark timing samples", [&] {
         peer.poll();
         return app.stats().inferred >= before + 32;
     });
     CHECK(!app.preview().frame);
     app.benchmark(PerformanceGoal::fastest);
-    until([&] {
+    until(app, "setup benchmark completion", [&] {
         peer.poll();
         return !app.stats().benchmarking;
     }, 10000);
@@ -354,7 +354,7 @@ void synchronization() {
     s = app.settings();
     apply_recommendation(s, report, Recommendation::resolution);
     app.configure(s);
-    until([&] {
+    until(app, "recommended resolution reload", [&] {
         peer.poll();
         return !app.stats().model_loading;
     });
