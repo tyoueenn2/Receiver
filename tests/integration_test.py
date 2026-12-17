@@ -2,6 +2,7 @@
 import argparse
 import csv
 import json
+import secrets
 import socket
 import subprocess
 import sys
@@ -15,8 +16,16 @@ from process_capture import collect_logged_output, start_logged_process, stop_lo
 
 
 def free_port():
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.bind(('127.0.0.1', 0)); return s.getsockname()[1]
+    # Keep the destination below the default ephemeral range so a peer
+    # binding port zero cannot take it before Receiver starts.
+    for port in secrets.SystemRandom().sample(range(12000, 30000), 100):
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            try:
+                sock.bind(('127.0.0.1', port))
+            except OSError:
+                continue
+            return port
+    raise RuntimeError('No available loopback UDP port')
 
 
 def wait_for(predicate, description, timeout=3):

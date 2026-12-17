@@ -9,9 +9,23 @@ struct BenchmarkSample {
     double fps = 0, mean_ms = 0, p95_ms = 0;
     std::string error;
 };
+struct TimingSample {
+    int64_t capture_ns;
+    PredictionTiming age;
+    double upper_ms = 0;
+};
+struct PredictionReport {
+    size_t frames = 0;
+    double median_ms = 0, p95_ms = 0, baseline_px = 0, predicted_px = 0;
+    bool enabled = false;
+    int method = 0, source = 2;
+    float multiplier = 1, smoothing_ms = 40;
+};
 struct BenchmarkReport {
     std::vector<BenchmarkSample> samples;
     int recommended_size = 0, recommended_fps = 0;
+    PredictionReport prediction;
+    int recommended_age_ms = 0;
 };
 struct StreamSample {
     int cap = 0;
@@ -25,6 +39,10 @@ struct StreamReport {
     std::optional<int> recommended_cap;
     std::string message;
 };
+enum class Recommendation { resolution, fps, frame_age, prediction, method, multiplier, smoothing, all };
+void benchmark_setup(BenchmarkReport&, std::span<const TimingSample>, const Settings&);
+void apply_recommendation(Settings&, const BenchmarkReport&, Recommendation);
+PredictionReport benchmark_prediction(std::span<const TimingSample>, const TrackingSettings&);
 struct BenchmarkOptions {
     int warmup_ms = 500, sample_ms = 1500;
 };

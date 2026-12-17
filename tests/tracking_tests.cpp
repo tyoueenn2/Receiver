@@ -1,3 +1,5 @@
+#include "receiver/performance.hpp"
+#include "receiver/preferences.hpp"
 #include "receiver/control.hpp"
 #include "receiver/local_mouse.hpp"
 #include <iostream>
@@ -73,9 +75,101 @@ void check_target_continuity() {
     CHECK(picked(tap, 140) && tap.dx == 0 && tap.dy == 0);
 }
 
+void latency_tests() {
+    TrackingSettings t;
+    t.prediction_method = 2;
+    t.lead_ms = 40;
+    // Two axes at +200 and -100 px/s. Only the selected horizon contributes.
+    auto predict = [&](PredictionTiming timing = {10, 25}) {
+        TargetPredictor tracker;
+        tracker.update(50, 50, 1'000'000, t, timing);
+        return tracker.update(52, 49, 11'000'000, t, timing);
+    };
+    CHECK(predict() == std::make_pair(60.f, 45.f));
+    t.lead_source = 1;
+    CHECK(predict() == std::make_pair(54.f, 48.f));
+    t.lead_source = 2;
+    CHECK(predict() == std::make_pair(57.f, 46.5f));
+    t.latency_offset_ms = 5;
+    t.lead_multiplier = 2;
+    CHECK(predict() == std::make_pair(64.f, 43.f));
+    CHECK(predict({}) == std::make_pair(52.f, 49.f));
+    t.latency_offset_ms = -50;
+    CHECK(predict() == std::make_pair(52.f, 49.f));
+    t.latency_offset_ms = 0;
+    t.max_lead = 3;
+    const auto limited = predict();
+    CHECK(std::abs(std::hypot(limited.first - 52, limited.second - 49) - 3) < .001);
+
+    Settings s;
+    s.deadzone = s.smoothing_ms = 0;
+    s.gain_x = 1;
+    s.tracking.lead_source = 2;
+    s.tracking.prediction_method = 2;
+    Telemetry limits;
+    limits.xmin = limits.ymin = -127;
+    limits.xmax = limits.ymax = 127;
+    auto movement = [&](bool enabled) {
+        s.tracking.prediction = enabled;
+        Controller controller(123);
+        controller.update({{150,150,20,20,.9f,0}}, 320, 320, s, limits, 26'000'000, {}, 1'000'000);
+        return controller.update({{152,150,20,20,.9f,0}}, 320, 320, s, limits, 36'000'000, {},
+                                 11'000'000, nullptr, false, {10, 25}).dx;
+    };
+    CHECK(movement(false) == 2);
+    CHECK(movement(true) == 7);
+}
+
+void recommendation_tests() {
+    using R = Recommendation;
+    BenchmarkReport report;
+    Settings s;
+    report.recommended_size = s.input_size;
+    report.recommended_fps = 100;
+    std::vector<TimingSample> samples;
+    benchmark_setup(report, samples, s);
+    CHECK(!report.prediction.frames && !report.recommended_age_ms);
+    for (int i = 1; i <= 128; ++i)
+        samples.push_back({i * 10'000'000ll, {10, 14. + i % 3}, 17});
+    benchmark_setup(report, samples, s);
+    CHECK(report.prediction.frames == 128 && report.prediction.median_ms == 15);
+    CHECK(report.prediction.p95_ms == 16 && report.recommended_age_ms == 27);
+    CHECK(report.prediction.enabled && report.prediction.predicted_px < report.prediction.baseline_px);
+    const auto initial_fps = s.inference_fps;
+    apply_recommendation(s, report, R::frame_age);
+    CHECK(s.max_age_ms == 27 && s.inference_fps == initial_fps && !s.tracking.prediction);
+    s.max_age_ms = 20;
+    apply_recommendation(s, report, R::fps);
+    CHECK(s.inference_fps == 100 && !s.tracking.prediction && s.auto_size);
+    apply_recommendation(s, report, R::prediction);
+    CHECK(s.tracking.prediction && s.tracking.lead_source == report.prediction.source && s.tracking.prediction_method == 0);
+    report.prediction.method = 1;
+    report.prediction.multiplier = .75f;
+    report.prediction.smoothing_ms = 15;
+    apply_recommendation(s, report, R::method);
+    CHECK(s.tracking.prediction_method == 1 && s.tracking.lead_multiplier == 1);
+    apply_recommendation(s, report, R::multiplier);
+    CHECK(s.tracking.lead_multiplier == .75f && s.tracking.velocity_smoothing_ms == 40);
+    apply_recommendation(s, report, R::smoothing);
+    CHECK(s.tracking.velocity_smoothing_ms == 15);
+    apply_recommendation(s, report, R::resolution);
+    CHECK(!s.auto_size && s.input_size == report.recommended_size);
+    Settings combined;
+    combined.max_age_ms = 20;
+    apply_recommendation(combined, report, R::all);
+    CHECK(settings_json(s) == settings_json(combined));
+    CHECK(combined.max_age_ms == 20);
+    s.tracking.max_lead = 0;
+    report.recommended_size = 512;
+    benchmark_setup(report, samples, s);
+    CHECK(!report.prediction.enabled && !report.recommended_age_ms);
+}
+
 int main() {
     try {
         check_target_continuity();
+        latency_tests();
+        recommendation_tests();
         LocalMouseState local;
         local.pointer(100, 100, false, 1);
         local.pointer(104, 98, false, 2);
@@ -139,6 +233,8 @@ int main() {
         auto ema = controller.update(objects, 320, 320, s, limits, 1'000'000);
         CHECK(ema.dx == 6);
         s.tracking.prediction = true;
+        s.tracking.lead_source = 2;
+        s.tracking.latency_offset_ms = -3.5f;
         s.secondary_button = 3;
         s.mouse_backend = 1;
         auto file = std::filesystem::temp_directory_path() / "receiver-tracking-test.json";
@@ -147,6 +243,22 @@ int main() {
         std::filesystem::remove(file);
         CHECK(loaded.mouse_backend == 1 && loaded.secondary_button == 3 && loaded.tracking.prediction &&
               loaded.humanization.ema_enabled);
+        CHECK(loaded.tracking.lead_source == 2 && loaded.tracking.latency_offset_ms == -3.5f);
+        auto legacy = settings_json(s);
+        legacy["tracking"].erase("lead_source");
+        legacy["tracking"].erase("latency_offset_ms");
+        CHECK(settings_from_json(legacy).tracking.lead_source == 0);
+        for (auto key : {"lead_source", "latency_offset_ms"}) {
+            auto invalid = legacy;
+            invalid["tracking"][key] = 301;
+            bool rejected = false;
+            try {
+                settings_from_json(invalid);
+            } catch (const std::exception&) {
+                rejected = true;
+            }
+            CHECK(rejected);
+        }
         s.mouse_backend = 5;
         bool bad = false;
         try {

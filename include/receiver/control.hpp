@@ -47,11 +47,17 @@ struct HumanizationSettings {
         return enabled && path == guidance_path;
     }
 };
+// Milliseconds since capture, in the receiver clock domain.
+struct PredictionTiming {
+    double inference_ms = 0, pipeline_ms = 0;
+};
 struct TrackingSettings {
     static constexpr int target_reacquire_ms = 80;
     bool prediction = false, dynamic_fov = false;
     int prediction_method = 0, fov_button = 1;
     float lead_ms = 100, lead_multiplier = 1, velocity_smoothing_ms = 40, max_lead = 100;
+    int lead_source = 0; // Fixed, capture to inference, capture to control handoff.
+    float latency_offset_ms = 0;
     float sticky_distance = 0, held_radius = 100;
 };
 struct ClassPreferenceSettings {
@@ -73,7 +79,8 @@ class TargetPredictor {
 
   public:
     void reset();
-    std::pair<float, float> update(float x, float y, int64_t stamp, const TrackingSettings& settings);
+    std::pair<float, float> update(float x, float y, int64_t stamp, const TrackingSettings& settings,
+                                   PredictionTiming timing = {});
 };
 struct DirectionSettings {
     bool enabled = false;
@@ -127,7 +134,7 @@ struct VisualSettings {
 struct InterfaceSettings {
     bool always_on_top = false, model_switch = true, stream_guard = false;
     int model_switch_key = 220; // Windows OEM pipe key; foreground app only.
-    std::array<float, 3> accent{.19f, .59f, 1.f};
+    std::array<float, 3> accent{.32f, .88f, .73f};
 };
 enum class CollectionMode { interval, hotkey, replay, manual };
 struct CollectionSettings {
@@ -229,6 +236,7 @@ class Controller {
     void reset();
     Correction update(const std::vector<Detection>& detections, int width, int height, const Settings& s,
                       const Telemetry& limits, int64_t now, MotionEstimate motion = {},
-                      int64_t capture_ns = 0, const ColorMask* colors = nullptr, bool target_only = false);
+                      int64_t capture_ns = 0, const ColorMask* colors = nullptr, bool target_only = false,
+                      PredictionTiming timing = {});
 };
 } // namespace receiver

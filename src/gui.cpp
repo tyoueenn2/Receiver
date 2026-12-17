@@ -2165,7 +2165,7 @@ int run_gui(const std::string& options) {
             ImGui::EndDisabled();
             if (columns)
                 ImGui::TableNextColumn();
-            section("Benchmark");
+            section("Setup benchmark");
             const char* benchmark_wait =
                 stats.benchmarking        ? "Measurement in progress."
                 : simulate                ? "Switch to a live model session."
@@ -2216,19 +2216,59 @@ int run_gui(const std::string& options) {
                 ImGui::EndTable();
             }
             if (stats.benchmark.recommended_size) {
-                if (stats.benchmark.recommended_fps)
-                    ImGui::Text("Suggested %d pixels at %d FPS", stats.benchmark.recommended_size,
-                                stats.benchmark.recommended_fps);
-                else
-                    ImGui::Text("Suggested %d pixels with no FPS cap", stats.benchmark.recommended_size);
-                ImGui::BeginDisabled(stats.model_loading || stats.benchmarking || busy());
-                if (ImGui::Button("Apply recommendation")) {
-                    settings.inference_fps = stats.benchmark.recommended_fps;
-                    if (stats.benchmark.recommended_fps) {
-                        settings.input_size = stats.benchmark.recommended_size;
-                        settings.auto_size = false;
-                    }
+                using R = receiver::Recommendation;
+                const auto& report = stats.benchmark;
+                const auto& prediction = report.prediction;
+                ImGui::BeginDisabled(!stats.running || stats.model_loading || stats.benchmarking || busy());
+                auto apply = [&](R row) {
+                    receiver::apply_recommendation(settings, report, row);
                     changed = true;
+                };
+                if (ImGui::Button("Apply all"))
+                    apply(R::all);
+                if (ImGui::BeginTable("Recommendations", 3, ImGuiTableFlags_SizingStretchProp)) {
+                    ImGui::TableSetupColumn("Setting", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+                    ImGui::TableSetupColumn("Suggested", ImGuiTableColumnFlags_WidthStretch, 1.f);
+                    ImGui::TableSetupColumn("##apply", ImGuiTableColumnFlags_WidthFixed, 68);
+                    ImGui::TableHeadersRow();
+                    auto row = [&](R key, const char* name, const std::string& value) {
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        ImGui::AlignTextToFramePadding();
+                        ImGui::TextUnformatted(name);
+                        ImGui::TableNextColumn();
+                        ImGui::TextColored(accent, "%s", value.c_str());
+                        ImGui::TableNextColumn();
+                        ImGui::PushID(int(key));
+                        if (ImGui::Button("Apply"))
+                            apply(key);
+                        ImGui::PopID();
+                    };
+                    row(R::resolution, "Input size", std::to_string(report.recommended_size) + " px");
+                    row(R::fps, "FPS limit", report.recommended_fps ? std::to_string(report.recommended_fps) : "Unlimited");
+                    if (report.recommended_age_ms) {
+                        row(R::frame_age, "Frame age", std::to_string(report.recommended_age_ms) + " ms");
+                        ImGui::SetItemTooltip("P99 age plus one frame. Never raises your current limit.");
+                    }
+                    if (prediction.frames)
+                        row(R::prediction, "Prediction", !prediction.enabled ? "Off"
+                                                         : prediction.source == 1 ? "Inference" : "Output");
+                    if (prediction.enabled) {
+                        const char* methods[] = {"Kalman", "Smoothed", "Recent avg"};
+                        row(R::method, "Method", methods[prediction.method]);
+                        row(R::multiplier, "Lead", std::to_string(int(prediction.multiplier * 100)) + "%");
+                        if (prediction.method == 1)
+                            row(R::smoothing, "Smoothing", std::to_string(int(prediction.smoothing_ms)) + " ms");
+                    }
+                    ImGui::EndTable();
+                }
+                if (prediction.frames) {
+                    ImGui::Text("Pre-test age  P50 %.1f ms  /  P95 %.1f ms", prediction.median_ms, prediction.p95_ms);
+                    ImGui::Text("Replay error  %.2f -> %.2f px", prediction.baseline_px, prediction.predicted_px);
+                    ImGui::SetItemTooltip("Off vs. suggested settings. Synthetic motion over %d live frames.",
+                                          int(prediction.frames));
+                } else {
+                    ImGui::TextDisabled("Prediction needs 16 synchronized frames.");
                 }
                 ImGui::EndDisabled();
             }
@@ -2623,14 +2663,24 @@ int run_gui(const std::string& options) {
             if (t.prediction) {
                 changed |= combo("Prediction method", &t.prediction_method,
                                  "Kalman filter\0Smoothed velocity\0Recent velocity average\0");
-                changed |= slider_float("Look-ahead time", &t.lead_ms, 0, 300, "%.0f ms");
-                changed |= slider_float("Maximum lead distance", &t.max_lead, 0, 500, "%.0f px");
-                if (ImGui::CollapsingHeader("Advanced prediction tuning")) {
-                    changed |= slider_float("Lead multiplier", &t.lead_multiplier, 0, 5, "%.2fx");
-                    if (t.prediction_method == 1)
-                        changed |=
-                            slider_float("Velocity smoothing", &t.velocity_smoothing_ms, 1, 200, "%.0f ms");
+                changed |= combo("Lead time", &t.lead_source,
+                                 "Fixed\0Capture to inference\0Capture to output\0");
+                if (t.lead_source == 0) {
+                    changed |= slider_float("Look-ahead time", &t.lead_ms, 0, 300, "%.0f ms");
+                } else {
+                    const auto age = t.lead_source == 1 ? stats.prediction_age.inference_ms
+                                                        : stats.prediction_age.pipeline_ms;
+                    if (receiving && age > 0) {
+                        ImGui::Text("Measured age  %.1f ms", age);
+                        ImGui::SetItemTooltip("Estimated at inference end or before output calculation. "
+                                              "Proxy delivery is not measured.");
+                    }
+                    changed |= slider_float("Latency offset", &t.latency_offset_ms, -100, 100, "%+.1f ms");
                 }
+                changed |= slider_float("Lead multiplier", &t.lead_multiplier, 0, 5, "%.2fx");
+                changed |= slider_float("Maximum lead distance", &t.max_lead, 0, 500, "%.0f px");
+                if (t.prediction_method == 1)
+                    changed |= slider_float("Velocity smoothing", &t.velocity_smoothing_ms, 1, 200, "%.0f ms");
             }
             if (columns)
                 ImGui::EndTable();

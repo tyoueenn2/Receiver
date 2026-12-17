@@ -47,7 +47,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(HumanizationSettings, enabled, p
                                                 minimum_jerk_ms, approach_strength, hold_strength, timed_strength)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(TrackingSettings, prediction, dynamic_fov, prediction_method,
                                                 fov_button, lead_ms, lead_multiplier, velocity_smoothing_ms,
-                                                max_lead, sticky_distance, held_radius)
+                                                max_lead, sticky_distance, held_radius, lead_source, latency_offset_ms)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(DirectionSettings, enabled, mode, strength, slow_strength,
                                                 slow_speed, window_ms, left_strength, right_strength)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
@@ -147,6 +147,7 @@ void validate(const Settings& s) {
     const auto& t = s.tracking;
     if (s.mouse_backend < 0 || s.mouse_backend > 2 || s.secondary_button < 0 || s.secondary_button > 8 ||
         t.prediction_method < 0 || t.prediction_method > 2 || t.fov_button < 1 || t.fov_button > 8 ||
+        t.lead_source < 0 || t.lead_source > 2 || !range(t.latency_offset_ms, -100, 100) ||
         !range(t.lead_ms, 0, 300) || !range(t.lead_multiplier, 0, 5) ||
         !range(t.velocity_smoothing_ms, 1, 200) || !range(t.max_lead, 0, 500) ||
         !range(t.sticky_distance, 0, 500) || !range(t.held_radius, 1, 2048) || !range(h.ema_alpha, .01f, 1))

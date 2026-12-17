@@ -37,6 +37,7 @@ struct AppStatus {
     double clock_uncertainty_ms = 0, frame_age_ms = 0;
     double gpu_free_mib = 0, gpu_total_mib = 0;
     bool motion_available = false;
+    PredictionTiming prediction_age;
     double mouse_speed = 0, assist_strength = 0;
     std::string status = "Stopped", backend = "Not loaded", error;
     std::vector<std::string> model_classes;
@@ -70,6 +71,7 @@ class App {
         uint64_t epoch = 0, id = 0;
         int64_t deadline = 0, completed_ns = 0;
         std::shared_ptr<const ColorMask> colors;
+        double capture_to_inference_ms = 0;
     };
     mutable std::mutex mutex_;
     std::condition_variable cv_;
@@ -85,6 +87,8 @@ class App {
     std::thread receive_thread_, inference_thread_, pi_thread_;
     std::shared_ptr<const Frame> latest_;
     std::optional<Result> result_;
+    std::array<TimingSample, 256> timing_history_{};
+    size_t timing_count_ = 0;
     Preview preview_;
     std::deque<Preview> replay_;
     size_t replay_bytes_ = 0;
@@ -121,6 +125,7 @@ class App {
     std::atomic<std::shared_ptr<FrameMemoryResource>> frame_memory_;
     std::optional<Settings> pending_model_;
     std::optional<PerformanceGoal> pending_benchmark_;
+    std::shared_ptr<const Frame> benchmark_frame_;
     std::atomic<bool> benchmark_cancel_{false};
     struct StreamTest {
         std::vector<int> caps;

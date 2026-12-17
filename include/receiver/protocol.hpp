@@ -129,6 +129,8 @@ class ClockSync {
         return updated_ && now >= updated_ && now - updated_ <= 2'000'000'000;
     }
     std::optional<int64_t> age_upper(int64_t capture, int64_t now) const;
+    // Midpoint for prediction only. Expiry checks always use age_upper().
+    double estimated_age_ms(int64_t capture, int64_t now) const;
     double uncertainty_ms() const {
         return double(upper_ - lower_) / 1e6;
     }

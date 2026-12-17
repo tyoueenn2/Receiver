@@ -325,7 +325,42 @@ void synchronization() {
                preview.frame->header.width == 160 && preview.frame->header.format == 2;
     });
 
+    until(app, "capture and output timing", [&] {
+        peer.poll();
+        const auto age = app.stats().prediction_age;
+        return age.inference_ms > 0 && age.pipeline_ms >= age.inference_ms;
+    });
+    CHECK(!app.stats().armed && !app.stats().sent);
+
+    // Collect live timing without preview or output, then exercise the full
+    // benchmark and the asynchronous model reload after an individual Apply.
     s = app.settings();
+    s.preview = false;
+    app.configure(s);
+    const auto before = app.stats().inferred;
+    until(app, "disarmed benchmark timing samples", [&] {
+        peer.poll();
+        return app.stats().inferred >= before + 32;
+    });
+    CHECK(!app.preview().frame);
+    app.benchmark(PerformanceGoal::fastest);
+    until(app, "setup benchmark completion", [&] {
+        peer.poll();
+        return !app.stats().benchmarking;
+    }, 10000);
+    const auto report = app.stats().benchmark;
+    CHECK(report.recommended_size == 160 && report.prediction.frames >= 16);
+    CHECK(!app.stats().armed && !app.stats().sent);
+    s = app.settings();
+    apply_recommendation(s, report, Recommendation::resolution);
+    app.configure(s);
+    until(app, "recommended resolution reload", [&] {
+        peer.poll();
+        return !app.stats().model_loading;
+    });
+    CHECK(!app.settings().auto_size && app.stats().benchmark.recommended_size == 160);
+    s = app.settings();
+    s.preview = true;
     s.model = "replacement.pt";
     s.input_size = 512;
     app.configure(s);
