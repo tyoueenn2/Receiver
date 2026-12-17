@@ -2254,7 +2254,7 @@ int run_gui(const std::string& options) {
                     ImGui::SetItemTooltip("Off vs. suggested settings. Synthetic motion over %d live frames.",
                                           int(prediction.frames));
                 } else {
-                    hint("Prediction needs 16 synchronized frames. Retry after warmup.");
+                    ImGui::TextDisabled("Prediction needs 16 synchronized frames.");
                 }
                 ImGui::EndDisabled();
             }
