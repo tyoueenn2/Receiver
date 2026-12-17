@@ -3,86 +3,92 @@
 #include "simulation.h"
 #include <cstdio>
 namespace ui = ImGui;
-inline void hud(State s, double now, Config &c, float z, bool sim, bool connected) {
-    auto v = s.view(now, c);
+inline void hud(const State &s, const View &v, double now, const Config &c, float z, bool sim,
+                bool connected) {
     auto d = ui::GetWindowDrawList();
     auto o = ui::GetWindowPos();
     auto pt = [&](float x, float y) { return ImVec2(o.x + x * z, o.y + y * z); };
     auto box = [&](float x, float y, float w, float h, unsigned color, float r = 0) {
-        d->AddRectFilled(pt(x, y), pt(x + w, y + h), color, r * z);
+        if (w > 0)
+            d->AddRectFilled(pt(x, y), pt(x + w, y + h), color, r * z);
     };
-    unsigned white = 0xfffafafa, soft = 0xffb4a396, mint = 0xffc7e65e, amber = 0xff55bdff,
-             red = 0xff7161ff;
-    auto label = [&](float x, float y, float size, unsigned color, string msg) {
+    constexpr unsigned white = 0xfffafafa, soft = 0xffc5b7ae, teal = 0xffc8e860, amber = 0xff62caff,
+                       red = 0xff796cff, blue = 0xffffbf78, track = 0xff42342b;
+    auto label = [&](float x, float y, float size, unsigned color, const string &msg,
+                     bool right = false) {
         auto font = ui::GetFont();
-        float w = font->CalcTextSizeA(size * z, 1000, 0, msg.c_str()).x;
-        d->AddText(font, size * z, pt(x - w / z / 2, y), color, msg.c_str());
+        if (right)
+            x -= font->CalcTextSizeA(size * z, 1000, 0, msg.c_str()).x / z;
+        d->AddText(font, size * z, pt(x, y), color, msg.c_str());
     };
-    auto seconds = [](double a, int n = 2) {
+    auto sec = [](double t) {
         char b[32];
-        snprintf(b, sizeof b, "%.*fs", n, max(0., a));
+        snprintf(b, sizeof b, "%.2fs", max(0., t));
         return string(b);
     };
-    bool active = s.start >= 0 && v.left != 0, urgent = v.badge == "PEEK NOW",
-         bait = !s.halved && v.left >= 7 && v.left <= 10.5;
-    unsigned phase = v.left < 0     ? soft
-                     : v.left <= 5  ? red
-                     : v.left <= 10 ? 0xff428cff
-                     : v.left <= 20 ? 0xff62eaff
-                                    : white;
-    box(0, 0, 450, 148, 0xff1e1611, 9);
-    label(66, 12, 13, soft, s.sync >= .8 ? "FUSE / SYNC" : "FUSE / EST");
-    label(66, 29, 27, phase, v.left < 0 ? "--.-s" : seconds(v.left, 1));
-    label(384, 12, 13, soft, "FINAL PEEK");
-    label(384, 29, 27, active ? (v.peek <= 0 ? red : white) : soft,
-          !active       ? "--.--"
-          : v.peek <= 0 ? "NOW"
-                        : seconds(v.peek));
-    unsigned accent = urgent ? red : v.badge == "PEEK HALF" ? amber : mint;
-    box(144, 16, 162, 36, urgent && c.flash && fmod(now, .4) < .2 ? 0xff463586 : 0xff332822, 6);
-    label(225, 23, 21, accent, v.badge);
-    float w = 418, D = v.duration;
-    box(16, 66, w, 13, 0xff45372b, 3);
-    if (active)
-        box(16, 66, w * v.progress, 13, v.impossible ? soft : mint, 3);
-    auto zone = [&](float end, unsigned col, bool emph) {
-        float x = 16 + w * (end - c.margin) / D;
-        box(x, 66, w * c.margin / D, 13, (col & 0xffffff) | 0x98000000);
-        box(x, emph ? 59 : 63, emph ? 4 : 2, emph ? 27 : 19, col);
+    constexpr float w = 414;
+    auto bar = [&](float y, double fraction, unsigned col) {
+        box(18, y, w, 9, track, 4);
+        box(18, y, w * clamp(fraction, 0., 1.), 9, col, 4);
     };
-    if (D == 7) {
-        box(225, 63, 2, 19, white);
-        if (c.marker && !s.halved)
-            zone(3.5, amber, bait);
-    }
-    zone(D, red, false);
-    label(81, 87, 15, bait ? amber : soft,
-          s.ambiguous                  ? (s.halved ? "HALVED ?" : "TAP UNCERTAIN")
-          : s.halved                   ? "HALVED"
-          : active && v.elapsed >= 3.5 ? "HALF EST."
-          : active                     ? "Half in " + seconds(3.5 - v.elapsed)
-                                       : "FRESH");
-    label(225, 87, 15, white, active ? "Peek in " + seconds(v.peek) : "Peek  --");
-    label(365, 87, 15, white, "Defuse in " + seconds(v.finish));
-    box(16, 111, w, 5, 0xff45372b);
-    if (v.left > 0)
-        box(16, 111, w * min(1., v.left / 45), 5, phase);
-    auto tick = [&](float t, unsigned col) { box(16 + w * t / 45, 108, 2, 11, col); };
-    for (int i : {5, 10, 20})
-        tick(i, soft);
-    tick(s.halved ? 3.5 : 7, red);
-    if (active && v.left >= v.finish)
-        tick(v.left - v.finish, mint);
-    label(225, 125, 13, soft,
+    auto phase = v.left < 0     ? soft
+                 : v.left <= 5  ? red
+                 : v.left <= 10 ? amber
+                 : v.left <= 20 ? 0xff7aeaff
+                                : white;
+    box(0, 0, 450, v.height(), 0xff1e1713);
+    label(18, 12, 14, soft,
           string(sim          ? "SIM"
                  : !connected ? "NO AUDIO"
                  : s.broken   ? "AUDIO GAP"
                               : "LIVE") +
-              "    /    NEW " + (s.halved ? "3.5" : "7.0") + "s    /    " +
-              (v.left == 0                                 ? "EXPIRED"
-               : v.impossible                              ? "TOO LATE"
-               : !s.reliable || s.sync < .8 || s.ambiguous ? "UNCERTAIN"
-                                                           : "POSSIBLE"));
+              "  /  FUSE " + (s.sync >= .8 ? "SYNC" : "EST."));
+    label(432, 7, 24, phase, v.left < 0 ? "--.--s" : sec(v.left), true);
+    bar(39, v.left / 45, phase);
+    // Stagger the labels below the two permanent cutoff ticks.
+    auto cutoff = [&](float seconds, float y, string text, unsigned col) {
+        float x = 18 + w * seconds / 45;
+        box(x, 36, 2, y - 28, col);
+        box(x, y + 7, 100 - x, 2, col);
+        label(108, y, 15, col, text);
+    };
+    cutoff(7, 54, "FULL   7.0s", blue);
+    cutoff(3.5, 75, "HALVED 3.5s", amber);
+    label(432, 62, 17,
+          v.impossible             ? teal
+          : v.badge == "PEEK HALF" ? amber
+          : v.badge == "PEEK NOW"  ? red
+                                   : white,
+          v.badge, true);
+    if (!v.active)
+        return;
+    box(18, 100, w, 1, track);
+    label(18, 111, 16, soft,
+          s.ambiguous       ? "DEFUSE  /  UNCERTAIN"
+          : v.duration == 7 ? "DEFUSE  /  FULL"
+                            : "DEFUSE  /  HALVED");
+    label(432, 107, 22, white, sec(v.finish), true);
+    bar(137, v.finish / v.duration, v.impossible ? soft : blue);
+    if (v.impossible)
+        return;
+    auto accent = v.peek <= 0 ? red : teal;
+    label(18, 162, 15, soft, "PEEK WINDOW");
+    label(432, 162, 15, soft,
+          string(v.fuseLimited ? "FUSE CUTOFF" : "DEFUSE END") + "  -  " +
+              to_string(lround(c.margin * 1000)) + " ms",
+          true);
+    float mark = 18 + w * v.peekAt / v.duration;
+    box(18, 186, w, 10, track, 4);
+    box(mark, 186, 432 - mark, 10, red, 3);
+    box(mark, 182, 2, 18, white);
+    float cursor = 18 + w * v.progress;
+    d->AddCircleFilled(pt(cursor, 191), 6 * z, white);
+    d->AddCircleFilled(pt(cursor, 191), 3 * z, 0xff201912);
+    if (c.flash && v.peek <= 0 && fmod(now, .4) < .2)
+        box(10, 208, 430, 52, 0xff392039, 5);
+    label(18, 215, 17, accent, "FINAL PEEK IN");
+    label(432, 209, 26, accent, v.peek <= 0 ? "NOW" : sec(v.peek), true);
+    bar(244, v.countdownFraction(), accent);
 }
 inline void simulate(Simulation &a) {
     for (int i = 1; i <= Boom; i++) {
