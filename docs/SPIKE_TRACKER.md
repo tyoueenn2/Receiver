@@ -1,6 +1,6 @@
 # Spike Tracker for Windows x64
 
-Extract into a new, writable folder. Keep receiver.exe, spike_tracker.exe and signatures.txt together. These unsigned builds are for testing. This MinGW build includes DXGI and GDI, with no Windows Graphics Capture or TensorRT. Existing Windows SDK and TensorRT build options remain available in source. Do not overwrite a production Receiver installation.
+Extract into a new, writable folder. Keep receiver.exe, spike_tracker.exe and signatures.txt together. These unsigned builds are for testing. Use a native Windows SDK build for Windows Graphics Capture. TensorRT remains optional.
 
 ## Connect the PCs
 
