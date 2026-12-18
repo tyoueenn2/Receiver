@@ -27,7 +27,7 @@ def free_port():
 def main():
     labels = {
         'connections': 'Setup', 'models': 'Model', 'preview': 'Preview', 'targeting': 'Targets',
-        'activation': 'When it runs', 'movement': 'Movement', 'auto-click': 'Triggerbot',
+        'activation': 'When it runs', 'movement': 'Movement', 'rcs': 'RCS', 'auto-click': 'Triggerbot',
         'silent-aim': 'Silent Aim',
         'profiles': 'Profiles', 'data-capture': 'Capture and replay', 'app': 'App settings',
         'diagnostics': 'Diagnostics',
@@ -51,7 +51,7 @@ def main():
     cases=[(page,None,None,None) for page in (pages if args.all_pages else [args.page])]
     if args.search_checks:
         cases += [('connections',query,target,None) for query,target in
-                  [('prediction','targeting'),('smoothing','movement'),('abcurves','movement'),
+                  [('recoil','rcs'),('prediction','targeting'),('smoothing','movement'),('abcurves','movement'),
                    ('triggerbot spray','auto-click'),('flick aim','activation'),
                    ('silent aim','silent-aim'),('move, click, and return','silent-aim'),
                    ('dataset','data-capture'),('mouse sensitivity','movement'),
@@ -60,7 +60,7 @@ def main():
                    ('proximity','targeting'),('hsv','targeting'),('separate window','preview'),
                    ('setup file',['connections','profiles']),('python','connections'),
                    ('discover','connections'),
-                   ('mouse control',['activation','movement','auto-click','silent-aim']),
+                   ('mouse control',['activation','movement','rcs','auto-click','silent-aim']),
                    ('does-not-exist',None)]]
         cases.append(('mouse-control',None,None,None))
     if args.preference_checks:

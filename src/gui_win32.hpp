@@ -53,10 +53,13 @@ std::optional<std::string> choose_file(HWND window, bool save, int model = 0) {
     dialog.hwndOwner = window;
     dialog.lpstrFile = path.data();
     dialog.nMaxFile = DWORD(path.size());
-    dialog.lpstrFilter = model == 3   ? "Aimmy configs (*.cfg;*.json)\0*.cfg;*.json\0\0"
-                         : model == 2 ? "Programs (*.exe)\0*.exe\0\0"
-                         : model      ? "Detection models (*.onnx;*.pt;*.engine)\0*.onnx;*.pt;*.engine\0\0"
-                                      : "Saved settings (*.json)\0*.json\0\0";
+    dialog.lpstrFilter =
+        model == 4 ? "Images and videos\0*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.mp4;*.mov;*.mkv;*.avi;*.webm\0All "
+                     "files\0*.*\0\0"
+        : model == 3 ? "Aimmy configs (*.cfg;*.json)\0*.cfg;*.json\0\0"
+        : model == 2 ? "Programs (*.exe)\0*.exe\0\0"
+        : model      ? "Detection models (*.onnx;*.pt;*.engine)\0*.onnx;*.pt;*.engine\0\0"
+                     : "Saved settings (*.json)\0*.json\0\0";
     dialog.lpstrDefExt = model ? "onnx" : "json";
     dialog.Flags =
         OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | (save ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);

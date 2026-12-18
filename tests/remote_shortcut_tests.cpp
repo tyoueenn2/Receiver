@@ -43,6 +43,18 @@ void binding_tests() {
         for (auto row : rows) old << int(row.action) << ' ' << row.initial.mods << ' ' << row.initial.key << '\n';
     }
     require(load(file, result, plain) && plain && result == defaults(), "upgrade original shortcuts");
+    {
+        std::ofstream old(file);
+        old << "hotkeys-v2 1\n";
+        for (const auto& row : rows)
+            if (row.action != toggle_rcs)
+                old << int(row.action) << ' ' << row.initial.mods << ' ' << row.initial.key << '\n';
+    }
+    require(load(file, result, plain) && result == defaults(), "preserve v2 keys with RCS off");
+    result[rcs_index] = result[model_index];
+    require(!validate(result).empty(), "RCS cannot share a model shortcut");
+    result[rcs_index] = {3, 'R'};
+    require(save(file, result) && load(file, map, plain) && result == map, "restore RCS chord");
     map = result;
     std::ofstream(file) << "hotkeys-v1\n2 3 65";
     require(!load(file, result, plain) && result == map, "ignore partial file");

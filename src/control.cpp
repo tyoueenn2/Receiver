@@ -339,15 +339,16 @@ void Controller::reset() {
 
 Correction Controller::update(const std::vector<Detection>& ds, int width, int height, const Settings& s,
                               const Telemetry& limits, int64_t now, MotionEstimate motion, int64_t capture_ns,
-                              const ColorMask* colors, bool target_only, PredictionTiming timing) {
-    const float rx = s.reference_x < 0 ? width * .5f : s.reference_x,
-                ry = s.reference_y < 0 ? height * .5f : s.reference_y;
+                              const ColorMask* colors, bool target_only, PredictionTiming timing, Offset offset,
+                              bool radius_latched) {
+    const float rx = (s.reference_x < 0 ? width * .5f : s.reference_x) + offset.x,
+                ry = (s.reference_y < 0 ? height * .5f : s.reference_y) + offset.y;
     auto point = [&](const Detection& d) {
         return std::pair{d.x + d.w * s.aim_x + s.offset_x, d.y + d.h * s.aim_y + s.offset_y};
     };
-    const float radius = s.tracking.dynamic_fov && (limits.physical & (1u << (s.tracking.fov_button - 1)))
-                             ? s.tracking.held_radius
-                             : s.fov_radius;
+    const bool second = s.tracking.fov_click ? radius_latched
+                                             : (limits.physical & (1u << (s.tracking.fov_button - 1)));
+    const float radius = s.tracking.dynamic_fov && second ? s.tracking.held_radius : s.fov_radius;
     const bool keep_target = s.persistence && !target_only && s.color.mode != 1;
     const auto stamp = capture_ns ? capture_ns : now;
     const auto center_distance = [](const Detection& a, const Detection& b) {

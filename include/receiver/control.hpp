@@ -1,5 +1,6 @@
 #pragma once
 #include "protocol.hpp"
+#include "rcs.hpp"
 #include "timed_route.hpp"
 #include "calibration.hpp"
 #include "mouse_guidance_protocol.hpp"
@@ -53,7 +54,7 @@ struct PredictionTiming {
 };
 struct TrackingSettings {
     static constexpr int target_reacquire_ms = 80;
-    bool prediction = false, dynamic_fov = false;
+    bool prediction = false, dynamic_fov = false, fov_click = false;
     int prediction_method = 0, fov_button = 1;
     float lead_ms = 100, lead_multiplier = 1, velocity_smoothing_ms = 40, max_lead = 100;
     int lead_source = 0; // Fixed, capture to inference, capture to control handoff.
@@ -177,6 +178,8 @@ struct Settings {
     std::string makcu_port;
     int secondary_button = 0;
     bool constant_tracking = false, cursor_check = false;
+    bool primary_click = false, alternate_click = false;
+    RcsSettings rcs;
     TriggerSettings trigger;
     VisualSettings visual;
     InterfaceSettings ui;
@@ -237,6 +240,6 @@ class Controller {
     Correction update(const std::vector<Detection>& detections, int width, int height, const Settings& s,
                       const Telemetry& limits, int64_t now, MotionEstimate motion = {},
                       int64_t capture_ns = 0, const ColorMask* colors = nullptr, bool target_only = false,
-                      PredictionTiming timing = {});
+                      PredictionTiming timing = {}, Offset offset = {}, bool radius_latched = false);
 };
 } // namespace receiver

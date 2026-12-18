@@ -17,6 +17,11 @@
 #endif
 namespace receiver {
 using nlohmann::json;
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(RcsPoint, x, y, delay_ms)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(RcsPattern, name, media, first, last, interval, origin_x,
+                                                origin_y, shift_x, shift_y, scale, points)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(RcsSettings, pattern, enabled, click, smooth, loop, preview,
+                                                button, return_ms, strength_x, strength_y, speed, background_key)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(CalibrationRecord, version, context, verified, method, label,
                                                 xx, xy, yx, yy, error_px, return_error_px, tolerance_px,
                                                 max_counts, frame_width, frame_height, display_width,
@@ -47,7 +52,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(HumanizationSettings, enabled, p
                                                 minimum_jerk_ms, approach_strength, hold_strength, timed_strength)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(TrackingSettings, prediction, dynamic_fov, prediction_method,
                                                 fov_button, lead_ms, lead_multiplier, velocity_smoothing_ms,
-                                                max_lead, sticky_distance, held_radius, lead_source, latency_offset_ms)
+                                                max_lead, sticky_distance, held_radius, lead_source, latency_offset_ms, fov_click)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(DirectionSettings, enabled, mode, strength, slow_strength,
                                                 slow_speed, window_ms, left_strength, right_strength)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
@@ -58,9 +63,26 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
     secondary_button, inference_backend, omni_python, omni_source, omni_device, omni_worker,
     selected_class_names, inference_fps, tensorrt_pipeline, auto_size, constant_tracking, cursor_check,
     trigger, visual, ui, collection, frame_source, capture_output, class_preference, color, calibration,
-    return_action, flick, sender_fps)
+    return_action, flick, sender_fps, primary_click, alternate_click, rcs)
+json pattern_json(const RcsPattern& p) {
+    validate_pattern(p);
+    return json(p);
+}
+RcsPattern read_pattern(const json& data) {
+    auto p = data.get<RcsPattern>();
+    validate_pattern(p);
+    if (p.points.empty())
+        throw std::runtime_error("Pattern contains no points");
+    return p;
+}
 void validate(const Settings& s) {
     validate_calibration(s.calibration);
+    const auto& r = s.rcs;
+    validate_pattern(r.pattern);
+    if (r.button < 1 || r.button > (s.mouse_backend ? 5 : 8) ||
+        r.return_ms < 0 || r.return_ms > 5000 || !(r.speed >= .1f && r.speed <= 5) ||
+        !(std::abs(r.strength_x) <= 5 && std::abs(r.strength_y) <= 5))
+        throw std::runtime_error("Invalid RCS settings");
     const auto& ra = s.return_action;
     if (ra.button < 1 || ra.button > 8 || ra.settle_ms < 0 || ra.settle_ms > 1000 || ra.press_ms < 1 ||
         ra.press_ms > 1000 || ra.return_delay_ms < 0 || ra.return_delay_ms > 1000)

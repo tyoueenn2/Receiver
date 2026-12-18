@@ -70,7 +70,8 @@ enum class Page {
     preview,
     spike,
     capture,
-    silent_aim
+    silent_aim,
+    rcs
 };
 struct PageInfo {
     Page page;
@@ -111,6 +112,9 @@ constexpr PageInfo settings_pages[] = {
      "mouse control motion humanization abcurves timed trajectory assist strength minimum jerk planning horizon ema gain speed deadzone curve "
      "bezier jitter noise directional direction "
      "aim assist strength maximum correction limits response units counts calibrate calibration"},
+    {Page::rcs, "rcs", "RCS", "Controls",
+     "Move the tracking center along a saved pattern.",
+     "mouse control recoil pattern offsets crosshair video dots hotkey interval"},
     {Page::auto_click, "auto-click", "Triggerbot", "Controls",
      "Click automatically when a selected target stays under the crosshair.",
      "mouse control auto-click auto click trigger spray fire repeat interval delay press duration button hold timing first"},
@@ -133,7 +137,7 @@ constexpr PageInfo settings_pages[] = {
 
 bool is_mouse_page(Page page) {
     return page == Page::activation || page == Page::movement || page == Page::auto_click ||
-           page == Page::silent_aim;
+           page == Page::silent_aim || page == Page::rcs;
 }
 
 void hover_help(const char* text) {
@@ -312,6 +316,7 @@ const char* mouse_buttons[] = {"Left mouse button",
                                "Button 7",
                                "Button 8"};
 } // namespace
+#include "gui_rcs.hpp"
 int run_gui(const std::string& options) {
     bool smoke = options.find("--smoke-test") != std::string::npos;
     bool demo = options.find("--demo") != std::string::npos;
@@ -534,13 +539,15 @@ int run_gui(const std::string& options) {
             error = e.what();
         }
     }
+    RcsEditor editor;
+    if (!smoke) editor.load(settings.rcs.pattern);
     std::error_code key_ec;
     if (!smoke && std::filesystem::exists(key_file, key_ec)) {
         if (!shortcuts::load(key_file, bindings, plain_keys))
             key_notice = "Could not read hotkeys.txt. Using defaults.";
     } else if (!smoke) {
         auto legacy = bindings;
-        legacy.back().key = settings.ui.model_switch_key;
+        legacy[shortcuts::model_index].key = settings.ui.model_switch_key;
         if (shortcuts::validate(legacy).empty()) bindings = legacy;
     }
     auto draft_keys = bindings;
@@ -816,6 +823,14 @@ int run_gui(const std::string& options) {
         simulate = true;
         names = {"Example object"};
         settings.preview = true;
+        if (smoke && page == Page::rcs) {
+            auto& p = settings.rcs.pattern;
+            p.name = "Timing check";
+            p.origin_x = 320;
+            p.origin_y = 300;
+            p.points = {{320,300,0}, {314,248,100}, {327,202,95}, {290,158,105}, {300,113,100},
+                        {352,93,90}, {386,58,110}};
+        }
         if (smoke && options.find("--test-preference=global") != std::string::npos)
             settings.class_preference = {0, "Example object", 0, 32};
         if (smoke && options.find("--test-preference=near") != std::string::npos)
@@ -1110,7 +1125,7 @@ int run_gui(const std::string& options) {
             uint8_t flags = app.status().armed ? remote_shortcuts::armed : 0;
             if (!passive_selected && separate_preview.handle()) flags |= remote_shortcuts::preview_shown;
             // Older Senders use this as a key; newer ones only need the capability flag.
-            const auto configured_key = uint8_t(bindings.back().key);
+            const auto configured_key = uint8_t(bindings[shortcuts::model_index].key);
             const auto key = remote_shortcuts::usable_model_key(configured_key) ? configured_key : uint8_t(220);
             if (settings.ui.model_switch)
                 return remote_shortcuts::StateSnapshot{uint8_t(flags | remote_shortcuts::model_key_enabled), key};
@@ -1163,7 +1178,12 @@ int run_gui(const std::string& options) {
                 const bool plain = local && !mods && focused && !ImGui::GetIO().WantTextInput &&
                                    !ImGui::IsAnyItemActive() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
                 if (mods == chord.mods || plain) {
-                    invoke_action(action);
+                    if (action == shortcuts::toggle_rcs) {
+                        if ((focused && !ImGui::GetIO().WantTextInput) || (!focused && settings.rcs.background_key)) {
+                            settings.rcs.enabled = !settings.rcs.enabled;
+                            changed = true;
+                        }
+                    } else invoke_action(action);
                     break;
                 }
             }
@@ -1452,6 +1472,7 @@ int run_gui(const std::string& options) {
                     settings.activation_button = 2;
                     settings.secondary_button = 0;
                     settings.tracking.fov_button = 1;
+                    settings.rcs.button = 1;
                     if (selected == 2)
                         settings.direction.enabled = false;
                     changed = true;
@@ -2386,6 +2407,10 @@ int run_gui(const std::string& options) {
                 status_note("Waiting for Pi pixel-step support.");
         };
 
+        if (rendered_page == Page::rcs) {
+            changed |= editor.render(settings, stats, gui, file_dialog, shortcuts::describe(bindings[shortcuts::rcs_index]));
+            if (ImGui::Button("Configure keyboard shortcuts")) go_to(Page::preferences);
+        }
         if (rendered_page == Page::activation) {
 
             const bool columns = setting_columns("Activation groups");
@@ -2411,7 +2436,7 @@ int run_gui(const std::string& options) {
             } else {
                 int mode = settings.constant_tracking ? 1 : 0;
                 if (combo("Run mouse control", &mode,
-                          "While holding a button\0Continuously while enabled\0")) {
+                          "Use activation buttons\0Continuously while enabled\0")) {
                     settings.constant_tracking = mode == 1;
                     changed = true;
                 }
@@ -2428,6 +2453,7 @@ int run_gui(const std::string& options) {
                     changed = true;
                 }
                 hover_help(button_help);
+                changed |= button_mode("Primary behavior", settings.primary_click);
                 const char* secondary[] = {
                     "None",          "Left mouse button", "Right mouse button", "Middle mouse button",
                     "Side button 1", "Side button 2",     "Button 6",           "Button 7",
@@ -2435,6 +2461,8 @@ int run_gui(const std::string& options) {
                 changed |= combo("Alternate button", &settings.secondary_button, secondary,
                                  settings.mouse_backend != 0 ? 6 : 9);
                 hover_help(button_help ? button_help : "Either configured button activates assist.");
+                if (settings.secondary_button)
+                    changed |= button_mode("Alternate behavior", settings.alternate_click);
                 ImGui::EndDisabled();
             }
             if (columns)
@@ -2569,7 +2597,7 @@ int run_gui(const std::string& options) {
             ImGui::EndDisabled();
             section("Aim area (FOV)");
             changed |= slider_float("Search radius", &settings.fov_radius, 0, 1024, "%.0f px");
-            if (ImGui::CollapsingHeader("Change radius while holding a button")) {
+            if (ImGui::CollapsingHeader("Change radius with a button")) {
                 changed |= ImGui::Checkbox("Use a second search radius", &t.dynamic_fov);
                 ImGui::BeginDisabled(!t.dynamic_fov);
                 int button = t.fov_button - 1;
@@ -2578,8 +2606,8 @@ int run_gui(const std::string& options) {
                     t.fov_button = button + 1;
                     changed = true;
                 }
-                hover_help("Changes the search radius while held. Set assist activation separately.");
-                changed |= slider_float("Radius while held", &t.held_radius, 1, 1024, "%.0f px");
+                changed |= button_mode("Radius behavior", t.fov_click);
+                changed |= slider_float("Second radius", &t.held_radius, 1, 1024, "%.0f px");
                 ImGui::EndDisabled();
             }
             if (ImGui::CollapsingHeader("Advanced detection filters")) {
@@ -3883,6 +3911,7 @@ int run_gui(const std::string& options) {
     texture.clear();
     inline_texture.clear();
     replay_texture.clear();
+    editor.clear();
     gui.close();
     return smoke_exit;
 }

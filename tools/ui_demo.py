@@ -13,7 +13,7 @@ from test_sender import Sender
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--exe', type=Path, help='Location of the Receiver GUI executable')
-    parser.add_argument('--page', choices=['setup', 'detect', 'mouse', 'human', 'saved', 'hub'], default='setup')
+    parser.add_argument('--page', choices=['setup', 'detect', 'mouse', 'human', 'saved', 'hub', 'rcs'], default='setup')
     parser.add_argument("--cycle-motion", action="store_true", help="Cycle simulated direction every four seconds; off by default")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]

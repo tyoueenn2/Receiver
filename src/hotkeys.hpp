@@ -9,6 +9,8 @@
 // Include after remote_shortcuts.hpp. Bindings stay local; only action IDs cross the wire.
 namespace shortcuts {
 using remote_shortcuts::Action;
+// Local only. Never sent to Sender or accepted by the remote action parser.
+inline constexpr Action toggle_rcs = static_cast<Action>(255);
 struct Chord {
     int mods, key;
     bool operator==(const Chord&) const = default;
@@ -20,8 +22,12 @@ inline constexpr Row rows[] = {
     {Action::show_preview, "Show preview", {3, 'V'}}, {Action::hide_preview, "Hide preview", {3, 'H'}},
     {Action::show_status, "Open status", {3, 'U'}}, {Action::capture, "Capture / replay", {3, 'C'}},
     {Action::previous_page, "Previous page", {3, 'Q'}}, {Action::next_page, "Next page", {3, 'E'}},
-    {Action::next_model, "Next model", {3, 220}}
+    {Action::next_model, "Next model", {3, 220}},
+    {toggle_rcs, "Toggle RCS", {3, 0}}
 };
+inline constexpr size_t rcs_index = std::size(rows)-1;
+inline constexpr size_t model_index = rcs_index-1;
+static_assert(rows[model_index].action == Action::next_model && rows[rcs_index].action == toggle_rcs);
 inline constexpr int masks[] = {3, 6, 5, 7};
 inline constexpr const char* modifiers[] = {"Ctrl+Alt", "Ctrl+Shift", "Alt+Shift", "Ctrl+Alt+Shift"};
 inline const std::vector<int> keys = [] {
@@ -76,13 +82,15 @@ inline std::string validate(const Map& map, bool plain_keys = true) {
 inline bool load(const std::filesystem::path& path, Map& map, bool& plain_keys) {
     std::ifstream in(path);
     std::string version;
-    Map tmp{};
+    auto tmp = defaults();
     if (!(in >> version)) return false;
     bool plain = true;
-    if (version == "hotkeys-v2") {
+    bool legacy = version != "hotkeys-v3";
+    if (!legacy || version == "hotkeys-v2") {
         if (!(in >> plain)) return false;
     } else if (version != "hotkeys-v1") return false;
     for (size_t i = 0; i < tmp.size(); ++i) {
+        if (legacy && i == rcs_index && (in >> std::ws).eof()) break;
         int id;
         if (!(in >> id >> tmp[i].mods >> tmp[i].key) || id != int(rows[i].action)) return false;
     }
@@ -99,7 +107,7 @@ inline bool save(const std::filesystem::path& path, const Map& map, bool plain_k
     auto temp = path;
     temp += ".tmp";
     std::ofstream out(temp, std::ios::trunc);
-    out << "hotkeys-v2 " << plain_keys << '\n';
+    out << "hotkeys-v3 " << plain_keys << '\n';
     for (size_t i = 0; i < map.size(); ++i)
         out << int(rows[i].action) << ' ' << map[i].mods << ' ' << map[i].key << '\n';
     out.close();

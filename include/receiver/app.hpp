@@ -34,6 +34,8 @@ struct AppStatus {
     int width = 0, height = 0;
     int64_t video_complete_ns = 0;
     uint8_t physical = 0;
+    Offset rcs_offset;
+    bool second_radius = false, rcs_playing = false;
     double clock_uncertainty_ms = 0, frame_age_ms = 0;
     double gpu_free_mib = 0, gpu_total_mib = 0;
     bool motion_available = false;
@@ -80,6 +82,7 @@ class App {
     InjectedButtonManager injected_;
     Settings settings_;
     Stats stats_;
+    AssistanceInput buttons_;
     std::atomic<bool> stop_{true};
     std::atomic<int64_t> shortcut_arm_until_{0};
     bool arm_locked(bool enabled, int64_t shortcut_arm_until);
