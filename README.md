@@ -23,6 +23,15 @@ Inspired by [Aimmy](https://github.com/Babyhamsta/Aimmy), Receiver expands on th
 
 You control how and when assistance is applied, with adjustable settings, saved profiles, and real-time visual feedback.
 
+## Preview
+
+<p>
+  <a href="docs/images/practice-controls.png"><img src="docs/images/practice-controls.png" width="65%" alt="Receiver in practice mode showing target filters, aim area and tracking settings"></a>
+  <a href="docs/images/practice-preview.png"><img src="docs/images/practice-preview.png" width="33%" alt="Disarmed preview with the simulated target outlined inside the search area"></a>
+</p>
+
+Practice mode on Linux with a simulated mouse and sample target. Select either screenshot for the full-size view.
+
 ## Features
 
 ### Object detection and tracking
