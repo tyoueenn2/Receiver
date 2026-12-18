@@ -6,14 +6,21 @@
 namespace receiver {
 namespace {
 // Machine-specific values have one editable home, independent of model/profile snapshots.
-constexpr const char* setup_fields[] = {"bind_ip", "sender_ip", "pi_ip", "frame_port", "pi_port",
-                                      "makcu_port", "omni_python", "omni_source", "omni_device",
-                                      "omni_worker"};
+template <typename Config, typename Visit> void setup_fields(Config& s, Visit visit) {
+    visit("bind_ip", s.bind_ip);
+    visit("sender_ip", s.sender_ip);
+    visit("pi_ip", s.pi_ip);
+    visit("frame_port", s.frame_port);
+    visit("pi_port", s.pi_port);
+    visit("makcu_port", s.makcu_port);
+    visit("omni_python", s.omni_python);
+    visit("omni_source", s.omni_source);
+    visit("omni_device", s.omni_device);
+    visit("omni_worker", s.omni_worker);
+}
 nlohmann::json setup_values(const Settings& settings) {
-    const auto all = settings_json(settings);
     auto result = nlohmann::json::object();
-    for (auto field : setup_fields)
-        result[field] = all.at(field);
+    setup_fields(settings, [&](const char* key, const auto& value) { result[key] = value; });
     return result;
 }
 nlohmann::json read_setup(const std::filesystem::path& path) {
@@ -47,9 +54,15 @@ void write_presets(const std::filesystem::path& path, const std::vector<SessionP
 }
 } // namespace
 Settings Preferences::apply_setup(const Settings& settings) const {
-    auto value = settings_json(settings);
-    value.update(session_setup_ ? *session_setup_ : setup_);
-    return settings_from_json(value);
+    // Discovery calls this every UI frame. Avoid serializing the entire pattern here.
+    auto result = settings;
+    const auto& setup = session_setup_ ? *session_setup_ : setup_;
+    setup_fields(result, [&](const char* key, auto& value) {
+        if (auto it = setup.find(key); it != setup.end())
+            it->get_to(value);
+    });
+    validate(result);
+    return result;
 }
 void Preferences::use_session_setup(const Settings& settings) {
     validate(settings);

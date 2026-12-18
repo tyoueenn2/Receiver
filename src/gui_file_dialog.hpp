@@ -80,7 +80,7 @@ class FileDialog {
              it != end && !ec; it.increment(ec)) {
             const auto& entry = *it;
             const auto ext = entry.path().extension().string();
-            if (entry.is_directory(ec) || kind_ == 2 ||
+            if (entry.is_directory(ec) || kind_ == 2 || kind_ == 4 ||
                 (kind_ == 1 ? ext == ".onnx" || ext == ".pt" || ext == ".engine"
                             : ext == ".json" || (kind_ == 3 && ext == ".cfg")))
                 entries.push_back(entry);

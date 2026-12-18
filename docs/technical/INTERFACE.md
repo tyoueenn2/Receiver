@@ -22,6 +22,7 @@ and aim off. Look in **Diagnostics** for performance numbers and counters.
   In Flick Aim, clear **Require activation button** and re-enable mouse control
   to flick automatically on eligible detections. The configured cooldown still applies.
 - **Movement** contains sensitivity, smoothing, and calibration.
+- [**RCS**](../RCS.md) lets you build, save and replay timed offsets for tracking.
 - **Triggerbot** sets automatic clicks when a target lines up with the crosshair.
 - **Silent Aim** configures the tap-to-aim, click, and return mode. Search also
   accepts the previous “move, click, and return” name.

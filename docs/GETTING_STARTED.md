@@ -12,6 +12,8 @@ default demo setup, **Enable mouse control** sends output to the simulator
 and leaves your mouse alone. Select **Disable mouse control** to stop output. Closing
 Receiver also stops the demo helpers.
 
+Open [Mouse control → RCS](RCS.md) to mark and replay tracking offsets.
+
 Use **Show preview** to check the incoming video in a separate, resizable
 window. The sidebar's **Search settings** field can help you
 find options such as preview, profiles, or diagnostics. See the

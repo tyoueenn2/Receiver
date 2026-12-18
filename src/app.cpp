@@ -91,6 +91,8 @@ void App::start(const Settings& settings, bool simulated, bool calibration_only)
         std::lock_guard lock(mutex_);
         settings_ = settings;
         stats_ = {};
+        buttons_ = {};
+        buttons_.prepare(settings_);
         timing_count_ = 0;
         stats_.running = true;
         stats_.calibration_only = calibration_only;
@@ -214,6 +216,7 @@ bool App::arm_locked(bool enabled, int64_t shortcut_arm_until) {
         action_latched_ = false;
         stats_.flick_status.clear();
     }
+    buttons_.update(settings_, stats_.physical, false, 0);
     stats_.armed = enabled && !stop_ && stats_.error.empty() && !stats_.benchmarking && !pending_model_;
     shortcut_arm_until_ = stats_.armed ? shortcut_arm_until : 0;
     ++epoch_;
@@ -284,7 +287,18 @@ void App::configure(const Settings& s, bool reload_model) {
         } else {
             if (s.inference_fps != settings_.inference_fps || s.color.mode != settings_.color.mode)
                 stats_.stream_report = {};
-            if (s.color.mode != settings_.color.mode || s.flick != settings_.flick ||
+            if (s.rcs != settings_.rcs) {
+                buttons_.prepare(s);
+                buttons_.play.down = stats_.physical & (1u << (s.rcs.button - 1));
+            }
+            if (s.tracking.fov_click != settings_.tracking.fov_click ||
+                s.tracking.dynamic_fov != settings_.tracking.dynamic_fov ||
+                s.tracking.fov_button != settings_.tracking.fov_button)
+                buttons_.radius = {bool(stats_.physical & (1u << (s.tracking.fov_button - 1))), false};
+            if (s.primary_click != settings_.primary_click || s.alternate_click != settings_.alternate_click ||
+                s.activation_button != settings_.activation_button ||
+                s.secondary_button != settings_.secondary_button ||
+                s.color.mode != settings_.color.mode || s.flick != settings_.flick ||
                 s.constant_tracking != settings_.constant_tracking ||
                 s.trigger.enabled != settings_.trigger.enabled ||
                 s.trigger.spray != settings_.trigger.spray || s.trigger.button != settings_.trigger.button ||
@@ -885,6 +899,7 @@ void App::inference_loop() {
     };
     auto publish = [&](const Settings& config, std::shared_ptr<FrameMemoryResource> memory) {
         settings_ = config;
+        buttons_.prepare(settings_);
         stats_.backend = config.color.mode == 1 ? "HSV color targeting (CPU, no model)"
                          : simulated_           ? "SIMULATION (fixed test detection, loopback only)"
                                                 : backend->description();
@@ -928,7 +943,7 @@ void App::inference_loop() {
     std::unique_ptr<SampleCollector> collector;
     struct FrameWork {
         std::shared_ptr<const Frame> frame;
-        Settings settings;
+        std::shared_ptr<const Settings> settings;
         uint64_t epoch;
         int64_t deadline = 0;
     };
@@ -949,13 +964,21 @@ void App::inference_loop() {
             enabled = false;
         }
     } reset_pipelining{pipelining_};
+    // Share a read-only snapshot across queued frames. Copying the pattern under the
+    // app mutex for every frame would add work proportional to the number of dots.
+    std::shared_ptr<const Settings> snapshot;
+    uint64_t snapshot_epoch = 0;
     // Called with the App mutex held.
     auto select_latest = [&](int64_t at) -> std::optional<FrameWork> {
-        FrameWork work{std::move(latest_), settings_, epoch_};
-        next_inference = work.settings.inference_fps ? at + 1'000'000'000ll / work.settings.inference_fps : 0;
+        if (!snapshot || snapshot_epoch != epoch_) {
+            snapshot = std::make_shared<const Settings>(settings_);
+            snapshot_epoch = epoch_;
+        }
+        FrameWork work{std::move(latest_), snapshot, epoch_};
+        next_inference = work.settings->inference_fps ? at + 1'000'000'000ll / work.settings->inference_fps : 0;
         auto age = capture ? std::optional<int64_t>(std::max<int64_t>(0, at - work.frame->header.capture_ns))
                            : clock_.age_upper(work.frame->header.capture_ns, at);
-        const int64_t horizon = int64_t(work.settings.max_age_ms) * 1'000'000;
+        const int64_t horizon = int64_t(work.settings->max_age_ms) * 1'000'000;
         if (age) {
             stats_.frame_age_ms = double(*age) / 1e6;
             work.deadline = at + horizon - *age - horizon / 5000;
@@ -1137,7 +1160,7 @@ void App::inference_loop() {
                 std::lock_guard lock(mutex_);
                 const auto at = now_ns();
                 if (work->epoch != epoch_ || (work->deadline && at > work->deadline) ||
-                    at - work->frame->first_ns > int64_t(work->settings.max_age_ms) * 1'000'000) {
+                    at - work->frame->first_ns > int64_t(work->settings->max_age_ms) * 1'000'000) {
                     ++stats_.stale;
                     continue;
                 }
@@ -1160,7 +1183,8 @@ void App::inference_loop() {
             if (!work)
                 continue;
         }
-        const auto& [frame, cfg, epoch, deadline] = *work;
+        const auto& [frame, config, epoch, deadline] = *work;
+        const auto& cfg = *config;
         std::vector<Detection> detections;
         double upload = 0, infer = 0;
         auto post_start = now_ns();
@@ -1984,16 +2008,23 @@ void App::pi_loop() {
             stats_.movement_status = !pi_udp       ? "Guidance and hold requires the Pi UDP mouse backend"
                                      : guidance_ready ? "Guidance and hold ready"
                                                       : "Waiting for Pi USB proxy with guidance support";
+        const bool ready = aim_mode == AimMode::tracking && !exclusive && !calibration_only_ &&
+                           stats_.armed && !stats_.model_loading && !stats_.benchmarking && !proxy_error &&
+                           sender_ok && input_ok && motion_ok && cursor_ok && (!use_guidance || guidance_ready);
+        buttons_.update(settings_, gate.state.physical, ready, now);
+        stats_.rcs_offset = buttons_.offset;
+        stats_.rcs_playing = buttons_.playing;
+        stats_.second_radius = buttons_.second_radius;
         if (!use_guidance || !stats_.armed || input_ok) {
-            const bool held = use_guidance && stats_.armed && activation_held(gate.state.physical, settings_);
+            // A pause in video does not end an uninterrupted physical hold.
+            const bool engaged = settings_.primary_click || settings_.alternate_click
+                                     ? buttons_.activated : activation_held(gate.state.physical, settings_);
+            const bool held = use_guidance && stats_.armed && engaged;
             if (held && !guidance_held)
                 guidance_engagement = ++token;
             guidance_held = held;
         }
-        bool active = aim_mode == AimMode::tracking && !exclusive && !calibration_only_ && stats_.armed &&
-                      !stats_.model_loading && !stats_.benchmarking && !proxy_error && sender_ok && input_ok &&
-                      motion_ok && cursor_ok && (!use_guidance || guidance_ready) &&
-                      activation_held(gate.state.physical, settings_);
+        const bool active = ready && buttons_.activated;
         if (active && can_request_history) {
             if (now >= history_due) {
                 const auto query_token = ++token;
@@ -2112,13 +2143,15 @@ void App::pi_loop() {
                         : use_guidance && !guidance_ready ? stats_.movement_status
                         : !motion_ok    ? "Waiting for cumulative physical motion telemetry (UPT3 required)"
                         : !cursor_ok    ? "Paused - local cursor is visible"
+                        : !active && (settings_.primary_click || settings_.alternate_click)
+                            ? "Armed - waiting for activation"
                         : !active       ? "Armed - hold activation button"
                                         : "Active - waiting for fresh detection";
         if (!active || epoch_ != last_epoch) {
             stats_.assist_strength = 0;
             reset_controller();
             cancel_auto_trigger(!stats_.armed ||
-                                (input_ok && !activation_held(gate.state.physical, settings_)));
+                                (input_ok && !buttons_.activated));
             last_epoch = epoch_;
         }
         if (active && result_ && (!result_->deadline || now > result_->deadline)) {
@@ -2365,7 +2398,7 @@ void App::pi_loop() {
         auto correction =
             controller.update(r.detections, r.frame->header.width, r.frame->header.height, settings_,
                               gate.state, now, physical_motion, r.frame->header.capture_ns, r.colors.get(),
-                              false, stats_.prediction_age);
+                              false, stats_.prediction_age, buttons_.offset, buttons_.second_radius);
         stats_.assist_strength = correction.strength;
         stats_.reacquiring_target = correction.reacquiring;
         if (preview_.frame && preview_.frame->header.sequence == r.frame->header.sequence)
@@ -2447,7 +2480,7 @@ void App::pi_loop() {
                 continue;
             }
             plan.expires_ns = gate.state.sample_ns + offset;
-            if (!settings_.constant_tracking) {
+            if (!settings_.constant_tracking && !buttons_.primary.latched && !buttons_.alternate.latched) {
                 plan.activation = uint8_t(1u << (settings_.activation_button - 1));
                 if (settings_.secondary_button)
                     plan.activation |= uint8_t(1u << (settings_.secondary_button - 1));
@@ -2482,7 +2515,8 @@ void App::pi_loop() {
         } else {
             const auto rx = settings_.reference_x < 0 ? r.frame->header.width * .5 : settings_.reference_x;
             const auto ry = settings_.reference_y < 0 ? r.frame->header.height * .5 : settings_.reference_y;
-            const auto distance = std::hypot(correction.aim_x - rx, correction.aim_y - ry);
+            const auto distance = std::hypot(correction.aim_x - rx - buttons_.offset.x,
+                                             correction.aim_y - ry - buttons_.offset.y);
             if (settings_.gain_x <= 0 || settings_.gain_y <= 0 ||
                 distance > settings_.humanization.abcurves_range_px ||
                 (!goal.inner && !abcurves_aligned(curve_history->trace, goal.x, goal.y, steering_angle))) {

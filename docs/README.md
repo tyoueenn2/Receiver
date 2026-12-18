@@ -11,6 +11,7 @@ in `licenses/`.
 
 | Guide | Contents |
 | --- | --- |
+| [RCS](RCS.md) | Local patterns, media import, timing and playback |
 | [Using the interface](technical/INTERFACE.md) | Keyboard shortcuts, preview, profiles and frame collection |
 | [Connect devices](technical/SETUP.md) | Sender, network and Raspberry Pi setup |
 | [Machine setup file](technical/MACHINE_SETUP.md) | One-time network, serial port and Python runtime settings |

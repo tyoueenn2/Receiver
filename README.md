@@ -7,6 +7,8 @@ optional mouse assistance. The project was inspired by [Aimmy](https://github.co
 Receiver starts with assistance off. You can check the video preview before
 enabling assistance and stop it at any time with **Disarm**.
 
+Use [Mouse control → RCS](docs/RCS.md) to create timed tracking offsets from a screenshot or video.
+
 ## Try it on Windows
 
 1. Download a Windows package from a successful [GitHub Actions run](https://github.com/tyoueenn2/Receiver/actions/workflows/receiver.yml).

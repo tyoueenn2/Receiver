@@ -44,10 +44,15 @@ bool draw_preview_image(const PreviewImage& image, const Preview& picture, const
     }
     float rx = settings.reference_x < 0 ? image.width * .5f : settings.reference_x,
           ry = settings.reference_y < 0 ? image.height * .5f : settings.reference_y;
+    rx += stats.rcs_offset.x;
+    ry += stats.rcs_offset.y;
+    if (settings.rcs.enabled && settings.rcs.preview)
+        draw->AddCircle(ImVec2(origin.x + rx * scale, origin.y + ry * scale), 6,
+                        IM_COL32(255, 195, 70, 255), 0, 2);
     if (visual.fov)
         draw->AddCircle(
             ImVec2(origin.x + rx * scale, origin.y + ry * scale),
-            (settings.tracking.dynamic_fov && (stats.physical & (1u << (settings.tracking.fov_button - 1)))
+            (stats.second_radius
                  ? settings.tracking.held_radius
                  : settings.fov_radius) *
                 scale,
