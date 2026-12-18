@@ -1,61 +1,51 @@
 # Receiver
 
+[![Build and tests](https://github.com/tyoueenn2/Receiver/actions/workflows/receiver.yml/badge.svg)](https://github.com/tyoueenn2/Receiver/actions/workflows/receiver.yml)
+
 Receiver is an AI-powered aim alignment tool for players with disabilities who
 find precise mouse input difficult. It uses on-screen detections to provide
 optional mouse assistance. The project was inspired by [Aimmy](https://github.com/Babyhamsta/Aimmy).
 
-Receiver starts with assistance off. You can check the video preview before
-enabling assistance and stop it at any time with **Disarm**.
+[Downloads](https://github.com/tyoueenn2/Receiver/releases) · [Getting started](docs/GETTING_STARTED.md) · [Build from source](docs/technical/BUILD.md) · [All guides](docs/README.md)
 
 Use [Mouse control → RCS](docs/RCS.md) to create timed tracking offsets from a screenshot or video.
 
-## Try it on Windows
+![Receiver RCS editor](docs/images/rcs.png)
 
-1. Download a Windows package from a successful [GitHub Actions run](https://github.com/tyoueenn2/Receiver/actions/workflows/receiver.yml).
-2. Extract it, open the app folder, and install Python 3.12 or newer.
-3. Double-click **Start Demo.cmd** to try Receiver with sample video and simulated mouse output.
+## Try the Windows demo
 
-The demo lets you try the controls without moving your actual mouse. For a live
-session with your own model, follow [Getting started](docs/GETTING_STARTED.md).
+1. Extract a Windows ZIP from [Releases](https://github.com/tyoueenn2/Receiver/releases) or download the **Receiver-windows-2022** artifact from a successful [Actions run](https://github.com/tyoueenn2/Receiver/actions/workflows/receiver.yml) and unpack the ZIP inside.
+2. Install Python 3.12 or newer and double-click **Start Demo.cmd** in the app folder.
+3. Select **Show preview**. Try changing the overlay or search for a setting in the sidebar.
 
-## Build the Linux interface
+The demo uses sample video and a simulated mouse. It starts disarmed and leaves your real cursor alone. Close the app to stop the simulator.
 
-On Debian or Ubuntu, install `build-essential cmake ninja-build libsdl2-dev libgl-dev libssl-dev`.
-Then run:
+## Choose your setup
+
+| Capability | Windows | Linux |
+| --- | --- | --- |
+| Interface | Desktop | Desktop (SDL2/OpenGL) or [headless](docs/technical/HEADLESS.md) |
+| Video input | [Local display](docs/technical/LOCAL_CAPTURE.md) or UDP | UDP |
+| Mouse output | Local Windows mouse, Raspberry Pi or [MAKCU](docs/technical/MAKCU.md) | Raspberry Pi or MAKCU |
+
+Open [Setup](docs/GETTING_STARTED.md#set-up-a-live-session) to choose video, model, mouse output and shortcuts. Select **Start live session (mouse off)** and check the preview before enabling mouse control. Press **Delete** to stop output. On Linux, Receiver must have focus.
+
+- **Network video** — Save the sending PC’s IPv4 address and start the preview. Start [FrameSender](https://github.com/tyoueenn2/Sender) on that PC. Look for **Live** in Receiver. See [network setup](docs/technical/SENDER.md).
+- **Mouse output** — For [USB Proxy UDP](https://github.com/tyoueenn2/usb-proxy-udp), choose **Find Raspberry Pi**. Check device readiness after starting the session.
+- **Models** — Downloadable builds support native `.pt` models with the [Python runtime](docs/technical/YOLO_OMNI.md). ONNX and `.engine` models require a [TensorRT build](docs/technical/BUILD.md).
+
+## Build the Linux desktop app
+
+Use Git, CMake 3.24+, Python 3.12+, a C++20 compiler and an X11 or Wayland desktop. From the repository root on Debian or Ubuntu, run
 
 ```bash
+sudo apt-get install build-essential cmake ninja-build libsdl2-dev libgl-dev libssl-dev
 cmake --preset linux-gui
 cmake --build --preset linux-gui
 ./build/linux-gui/receiver
 ```
 
-Run `python3 tools/ui_demo.py` to try the Linux interface with simulated video
-and device feedback. Linux receives video over UDP and supports Raspberry Pi and
-MAKCU mouse output. Windows also supports local desktop capture and local mouse
-output.
-
-## Documentation
-
-See the [documentation index](docs/README.md) for practice mode, video and
-device setup, model support, builds, and diagnostics.
-
-Downloadable builds support practice mode and native `.pt` models with the
-Python runtime installed. ONNX and `.engine` models require a TensorRT build.
-For YOLO26 model requirements and verification results, see
-[YOLO26 compatibility](docs/yolo26-compatibility.md).
-
-## Repository layout
-
-```text
-docs/           Getting started, technical documentation and licenses
-include/        C++ headers
-src/            Receiver application and processing code
-tools/          Model workers, device simulators and utilities
-tests/          Automated checks and test fixtures
-models/         Sample model and metadata
-profiles/       Example settings
-integrations/   Raspberry Pi integration assets
-```
+For the simulated session, run `python3 tools/ui_demo.py` instead of launching the binary directly.
 
 ## Optional video transport
 
