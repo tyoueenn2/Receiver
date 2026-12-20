@@ -25,12 +25,22 @@ You control how and when assistance is applied, with adjustable settings, saved 
 
 ## Preview
 
+### Windows
+
+Receiver in practice mode with a simulated mouse and mouse control disarmed. Select a screenshot to view it at full size.
+
+| Preview | Movement | Diagnostics |
+| :---: | :---: | :---: |
+| [![Preview settings for detection boxes, labels and overlay colors](docs/images/windows-preview.png)](docs/images/windows-preview.png) | [![Movement controls for sensitivity, smoothing and correction limits](docs/images/windows-movement.png)](docs/images/windows-movement.png) | [![Diagnostics showing session performance and available setup checks](docs/images/windows-diagnostics.png)](docs/images/windows-diagnostics.png) |
+
+### Linux
+
 <p>
   <a href="docs/images/practice-controls.png"><img src="docs/images/practice-controls.png" width="65%" alt="Receiver in practice mode showing target filters, aim area and tracking settings"></a>
   <a href="docs/images/practice-preview.png"><img src="docs/images/practice-preview.png" width="33%" alt="Disarmed preview with the simulated target outlined inside the search area"></a>
 </p>
 
-Practice mode on Linux with a simulated mouse and sample target. Select either screenshot for the full-size view.
+Practice mode with a simulated mouse and sample target. Select either screenshot for the full-size view.
 
 ## Features
 
