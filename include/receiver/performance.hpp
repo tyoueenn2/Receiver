@@ -31,12 +31,17 @@ struct StreamSample {
     int cap = 0;
     double video_fps = 0, detection_fps = 0;
     std::optional<double> p95_ms;
-    uint64_t expired = 0;
+    uint64_t incomplete = 0, completed = 0;
+    int format = 0;
+    double loss() const {
+        return completed + incomplete ? double(incomplete) / double(completed + incomplete) : 1.;
+    }
 };
 struct StreamReport {
     bool running = false;
     std::vector<StreamSample> samples;
     std::optional<int> recommended_cap;
+    int recommended_format = 0;
     std::string message;
 };
 enum class Recommendation { resolution, fps, frame_age, prediction, method, multiplier, smoothing, all };

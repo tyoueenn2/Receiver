@@ -90,6 +90,7 @@ void App::start(const Settings& settings, bool simulated, bool calibration_only)
     {
         std::lock_guard lock(mutex_);
         settings_ = settings;
+        format_capable_ = false;
         stats_ = {};
         buttons_ = {};
         buttons_.prepare(settings_);
@@ -380,10 +381,16 @@ void App::tune_live_stream() {
         throw std::runtime_error("Finish calibration or movement before tuning the stream.");
 
     StreamTest test;
-    test.caps.push_back(settings_.sender_fps);
-    for (const int cap : {60, 120, 240})
-        if (cap != settings_.sender_fps)
-            test.caps.push_back(cap);
+    const int current = format_capable_ ? settings_.sender_format : 0;
+    test.trials.push_back({settings_.sender_fps, current});
+    for (int format = format_capable_ ? 1 : 0; format <= (format_capable_ ? 4 : 0); ++format) {
+        for (int cap : {settings_.sender_fps, 60, 120, 240}) {
+            if (std::none_of(test.trials.begin(), test.trials.end(), [&](const auto& t) {
+                    return t.cap == cap && t.format == format;
+                }))
+                test.trials.push_back({cap, format});
+        }
+    }
     test.requested_at = now;
     arm_locked(false, 0);
     stats_.benchmarking = true;
@@ -405,24 +412,25 @@ void App::finish_stream_test_locked(std::string message) {
 void App::measure_stream_locked(int64_t now, bool sender_alive, int acknowledged_cap, int64_t acknowledged_at) {
     auto& test = *stream_test_;
     auto& report = stats_.stream_report;
-    const int cap = test.caps[report.samples.size()];
+    const auto [cap, format] = test.trials[report.samples.size()];
     if (!sender_alive || acknowledged_cap != cap || acknowledged_at < test.requested_at ||
         now - acknowledged_at >= stream_rate::lease_ns) {
         if (now - test.requested_at >= 2'000'000'000)
-            finish_stream_test_locked(sender_alive ? "FPS cap was not confirmed. Use an updated FrameSender."
+            finish_stream_test_locked(sender_alive ? "Stream settings were not confirmed. Use an updated FrameSender."
                                                    : "FrameSender disconnected during the test.");
         return;
     }
     if (!test.acknowledged_at) {
         test.acknowledged_at = now;
-        report.message = cap ? "Testing " + std::to_string(cap) + " FPS." : "Testing Sender's current rate.";
+        report.message = "Testing stream " + std::to_string(report.samples.size() + 1) + " of " +
+                         std::to_string(test.trials.size()) + ".";
     }
     if (now - test.acknowledged_at < 750'000'000)
         return;
     if (!test.sample_started) {
         test.sample_started = now;
         test.completed = stats_.network.completed;
-        test.expired = stats_.network.expired;
+        test.incomplete = stats_.network.incomplete();
         test.detections = stats_.detection_frames;
         test.age_samples = stats_.capture_to_detection.count;
         return;
@@ -437,14 +445,15 @@ void App::measure_stream_locked(int64_t now, bool sender_alive, int acknowledged
     const auto detections = stats_.detection_frames - test.detections;
     const auto timed = stats_.capture_to_detection.count - test.age_samples;
     StreamSample sample{cap, (stats_.network.completed - test.completed) / seconds,
-                        detections / seconds, {}, stats_.network.expired - test.expired};
+                        detections / seconds, {}, stats_.network.incomplete() - test.incomplete,
+                        stats_.network.completed - test.completed, format};
     if (timed >= 6 && timed >= detections - detections / 4)
         sample.p95_ms = stats_.capture_to_detection.percentile_since(test.age_samples, .95);
     report.samples.push_back(sample);
-    if (report.samples.size() < test.caps.size()) {
+    if (report.samples.size() < test.trials.size()) {
         test.requested_at = now;
         test.sample_started = test.acknowledged_at = 0;
-        report.message = "Switching FrameSender's FPS cap.";
+        report.message = "Switching stream settings.";
         return;
     }
     double peak = 0;
@@ -454,11 +463,13 @@ void App::measure_stream_locked(int64_t now, bool sender_alive, int acknowledged
     const StreamSample* best = nullptr;
     for (const auto& row : report.samples)
         if (row.p95_ms && row.detection_fps >= peak * .95 &&
-            (!best || row.expired < best->expired ||
-             (row.expired == best->expired && row.p95_ms < best->p95_ms)))
+            (!best || row.loss() < best->loss() ||
+             (row.loss() == best->loss() && row.p95_ms < best->p95_ms)))
             best = &row;
-    if (best)
+    if (best) {
         report.recommended_cap = best->cap;
+        report.recommended_format = best->format;
+    }
     finish_stream_test_locked(best ? "Stream tuning complete."
                                    : "Too few timed detections. Try again with continuous movement in view.");
 }
@@ -642,6 +653,7 @@ void App::receive_loop() {
                         last_stats_reply = 0;
                         next_network_update = now;
                         std::lock_guard lock(mutex_);
+                        format_capable_ = false;
                         clock_.reset();
                         timing_count_ = 0;
                         cursor_received_ = 0;
@@ -665,7 +677,11 @@ void App::receive_loop() {
                     sender_lost = false;
                 }
             } else if (session && from == peer) {
-                if (n == 40 && !std::memcmp(data.data(), "UVS1", 4) && be32(data.data() + 4) == 0 &&
+                if (n == 16 && !std::memcmp(data.data(), "UVFA", 4) &&
+                    be32(data.data() + 4) == 0x01030000 && be64(data.data() + 8) == session) {
+                    std::lock_guard lock(mutex_);
+                    format_capable_ = true;
+                } else if (n == 40 && !std::memcmp(data.data(), "UVS1", 4) && be32(data.data() + 4) == 0 &&
                     be64(data.data() + 8) == session && be64(data.data() + 16) == uint64_t(pending_ping) &&
                     pending_ping) {
                     auto t1 = be64(data.data() + 24), t2 = be64(data.data() + 32);
@@ -727,7 +743,7 @@ void App::receive_loop() {
                         if (stats_.inference.count)
                             sample.inference_p95_us = bounded(stats_.inference.percentile(.95) * 1000);
                         sample.completed = bounded(double(reassembly.stats.completed));
-                        sample.incomplete = bounded(double(reassembly.stats.expired) + reassembly.stats.evicted);
+                        sample.incomplete = bounded(double(reassembly.stats.incomplete()));
                         sample.stale = bounded(double(stats_.stale));
                     }
                     last_stats_reply = now;
@@ -807,6 +823,7 @@ void App::receive_loop() {
         }
         int size = 0;
         std::optional<int> rate_cap;
+        uint8_t rate_format = 0;
         if (completed || now >= next_network_update) {
             next_network_update = now + 1'000'000;
             std::lock_guard lock(mutex_);
@@ -817,12 +834,20 @@ void App::receive_loop() {
             stats_.synchronized = clock_.synchronized(now);
             stats_.clock_uncertainty_ms = clock_.uncertainty_ms();
             if (stream_test_)
-                measure_stream_locked(now, session && !sender_lost, rate ? int(rate->fps) : -1, rate_acknowledged);
+                measure_stream_locked(now, session && !sender_lost,
+                                      rate && rate->format == stream_test_->trials[stats_.stream_report.samples.size()].format
+                                          ? int(rate->fps) : -1,
+                                      rate_acknowledged);
             if (session && !sender_lost) {
-                if (stream_test_)
-                    rate_cap = stream_test_->caps[stats_.stream_report.samples.size()];
-                else if (settings_.sender_fps || rate)
+                if (stream_test_) {
+                    const auto trial = stream_test_->trials[stats_.stream_report.samples.size()];
+                    rate_cap = trial.cap;
+                    rate_format = uint8_t(trial.format);
+                } else if (settings_.sender_fps || settings_.sender_format || rate) {
                     rate_cap = settings_.sender_fps;
+                    if (format_capable_)
+                        rate_format = uint8_t(settings_.sender_format);
+                }
             }
             stats_.replaced += replaced;
             if (completed) {
@@ -844,9 +869,9 @@ void App::receive_loop() {
             }
         }
         if (rate_cap) {
-            if (!rate || rate->fps != *rate_cap) {
+            if (!rate || rate->fps != *rate_cap || rate->format != rate_format) {
                 rate_revision = std::max(rate_revision + 1, uint64_t(now));
-                rate = stream_rate::Request{session, rate_revision, uint16_t(*rate_cap)};
+                rate = stream_rate::Request{session, rate_revision, uint16_t(*rate_cap), rate_format};
                 rate_acknowledged = last_rate_request = 0;
             }
             if (!last_rate_request || now - last_rate_request >= stream_rate::renewal_ns) {
@@ -865,7 +890,7 @@ void App::receive_loop() {
             receive_wake_.wait(&socket, false, wake_at);
         }
     }
-    if (rate && rate->fps) {
+    if (rate && (rate->fps || rate->format)) {
         const auto revision = std::max(rate_revision + 1, uint64_t(now_ns()));
         socket.send(stream_rate::encode({session, revision, 0}), peer);
     }
@@ -2589,6 +2614,7 @@ void App::export_metrics(const std::string& path) const {
       << s.injection.pi_superseded_synthetic << "\n# pi_usb_writer_failures,"
       << s.injection.pi_writer_failures << "\n# superseded," << s.replaced << "\n# stale," << s.stale
       << "\n# incomplete_expired," << s.network.expired << "\n# incomplete_evicted," << s.network.evicted
+      << "\n# incomplete_skipped," << s.network.partial_skipped
       << "\n# invalid_packets," << s.network.invalid << "\n# oversized_datagrams," << s.network.oversized
       << "\n# duplicate_packets," << s.network.duplicates << "\n# pool_drops," << s.network.pool_drops
       << "\n# host_frame_pool_mib,28\n# gpu_free_at_start_mib," << s.gpu_free_mib << "\n# gpu_total_mib,"

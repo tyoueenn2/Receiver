@@ -180,8 +180,11 @@ std::shared_ptr<const Frame> Reassembler::accept(Bytes p, int64_t now) {
     have_completed_ = true;
     ++stats.completed;
     for (auto& s : slots_)
-        if (s.frame && !newer(s.frame->header.sequence, completed_))
+        if (s.frame && !newer(s.frame->header.sequence, completed_)) {
+            if (s.frame->header.sequence != completed_)
+                ++stats.partial_skipped;
             s = {};
+        }
     return result;
 }
 bool ClockSync::observe(int64_t t0, int64_t t1, int64_t t2, int64_t t3) {

@@ -131,10 +131,12 @@ class App {
     std::shared_ptr<const Frame> benchmark_frame_;
     std::atomic<bool> benchmark_cancel_{false};
     struct StreamTest {
-        std::vector<int> caps;
+        struct Trial { int cap, format; };
+        std::vector<Trial> trials;
         int64_t requested_at = 0, acknowledged_at = 0, sample_started = 0;
-        uint64_t completed = 0, expired = 0, detections = 0, age_samples = 0;
+        uint64_t completed = 0, incomplete = 0, detections = 0, age_samples = 0;
     };
+    bool format_capable_ = false;
     std::optional<StreamTest> stream_test_;
     void measure_stream_locked(int64_t now, bool sender_alive, int acknowledged_cap, int64_t acknowledged_at);
     void finish_stream_test_locked(std::string message);

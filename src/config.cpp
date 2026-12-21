@@ -63,7 +63,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
     secondary_button, inference_backend, omni_python, omni_source, omni_device, omni_worker,
     selected_class_names, inference_fps, tensorrt_pipeline, auto_size, constant_tracking, cursor_check,
     trigger, visual, ui, collection, frame_source, capture_output, class_preference, color, calibration,
-    return_action, flick, sender_fps, primary_click, alternate_click, rcs)
+    return_action, flick, sender_fps, primary_click, alternate_click, rcs, sender_format)
 json pattern_json(const RcsPattern& p) {
     validate_pattern(p);
     return json(p);
@@ -151,6 +151,8 @@ void validate(const Settings& s) {
         throw std::runtime_error("Ports must be 1..65535");
     if (s.input_size < 32 || s.input_size > 1024 || s.input_size % 32)
         throw std::runtime_error("Model input must be 32..1024 in multiples of 32");
+    if (s.sender_format < 0 || s.sender_format > 4)
+        throw std::runtime_error("Sender format must be 0..4");
     if (s.sender_fps < 0 || s.sender_fps > stream_rate::max_fps)
         throw std::runtime_error("Sender FPS cap must be 0..1000");
     if (!range(s.confidence, 0, 1) || !range(s.nms_iou, 0, 1) || !range(s.persistence_iou, .01f, 1) ||

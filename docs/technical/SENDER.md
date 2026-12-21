@@ -78,3 +78,26 @@ Frame sequence is an unsigned 32-bit value scoped to the sender session. Zero is
 ## Sender acceptance checklist
 
 Before calling a sender production-ready, test exact RGB24 and BGRA32 vectors, odd dimensions, last-fragment sizing, shuffled/duplicated/lost fragments, sequence wrap, process restart with a new session, heartbeat starvation, positive and negative monotonic clock offsets, delayed clock replies, and capture timestamps old enough to trigger Receiver's freshness rejection. Measure sustained packet rate and loss on the real LAN; `tools/test_sender.py` timings do not establish capture performance.
+
+## Live transport optimization
+
+On receipt of the 16-byte UVT1 extended-format advertisement, a compatible
+Sender returns the same 16 bytes with magic UVFA. Receiver checks the session
+and endpoint before enabling the format sweep. The 32-byte UVT1 request and
+UVA1 acknowledgment use version 2 at byte 4 and UVF1 format 1–4 at byte 5
+for a temporary format override. Other fields, revisions and lease timing
+match version 1. Version 1 always clears the format override. FPS zero
+uses the local cap even during a format trial. Lease expiry restores both
+local settings. Older peers retain the original FPS-only workflow.
+
+Choose **Optimize pipeline** during a synchronized UDP model session with
+a moving scene. The test disarms output and compares the current settings
+with 60, 120 and 240 FPS and the saved rate across supported formats.
+Allow about one minute. Cancellation and completion restore the previous
+settings. Save the recommendation explicitly to reuse it. RGB565 and JPEG
+are lossy. Verify detection quality separately.
+
+Among trials within 5% of peak model FPS, prefer the lowest incomplete
+fraction, then the lowest p95 capture age. Incomplete includes expired,
+evicted and superseded partial assemblies. Frames lost in full cannot be
+counted from received fragments. Replaced complete frames are separate.
