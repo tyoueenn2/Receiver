@@ -90,7 +90,8 @@ std::shared_ptr<Frame> acquire_frame(std::array<std::shared_ptr<Frame>, Count>& 
 }
 struct ReassemblyStats {
     uint64_t packets = 0, invalid = 0, duplicates = 0, expired = 0, evicted = 0, completed = 0, old = 0,
-             pool_drops = 0, oversized = 0;
+             pool_drops = 0, oversized = 0, partial_skipped = 0;
+    uint64_t incomplete() const { return expired + evicted + partial_skipped; }
 };
 class Reassembler {
     struct CodecState;

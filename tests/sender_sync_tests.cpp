@@ -177,6 +177,13 @@ void protocol_vectors() {
         'U', 'V', 'T', '1', 1, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8,
         0, 0, 0, 0, 0, 0, 0, 42, 0, 120, 0, 0, 0, 0, 0, 0};
     CHECK((stream_rate::encode({0x0102030405060708ull, 42, 120}) == rate));
+    auto trial = rate;
+    trial[4] = 2;
+    trial[5] = 4;
+    const auto request = stream_rate::decode(trial, 0x0102030405060708ull);
+    CHECK(request && request->format == 4 && stream_rate::encode(*request) == trial);
+    trial[5] = 0;
+    CHECK(!stream_rate::decode(trial, 0x0102030405060708ull));
 }
 
 void receive_datagrams(UdpSocket& receive_socket, const Address& target) {

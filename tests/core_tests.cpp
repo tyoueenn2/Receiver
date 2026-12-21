@@ -196,6 +196,8 @@ int main() {
                 completed = f;
         }
         CHECK(completed->header.sequence == 8 && completed->header.format == 2);
+        CHECK(r.stats.partial_skipped == 3);
+        CHECK(r.stats.incomplete() == r.stats.expired + r.stats.evicted + 3);
         CHECK(completed->pixels[42] == 42);
         r.reset(8);
         CHECK(!r.accept(last[0], 32'000'000));

@@ -777,12 +777,15 @@ int run_gui(const std::string& options) {
         last_session_saved = receiver::now_ns();
         remember_session = false;
     };
-    const auto save_sender_cap = [&](int cap) {
+    constexpr const char* stream_formats[] = {"Sender", "RGB24", "BGRA", "RGB565", "JPEG 98"};
+    const auto save_sender_cap = [&](int cap, int format) {
         try {
             auto cfg = app.settings();
             cfg.sender_fps = cap;
+            cfg.sender_format = format;
             app.configure(cfg);
             settings.sender_fps = cap;
+            settings.sender_format = format;
             mark_preferences();
             if (preset_session) {
                 const auto found = std::find_if(presets.begin(), presets.end(),
@@ -790,12 +793,13 @@ int run_gui(const std::string& options) {
                 if (found != presets.end()) {
                     auto updated = *found;
                     updated.settings.sender_fps = cap;
+                    updated.settings.sender_format = format;
                     preferences.save_session_preset(updated, true);
                     *found = std::move(updated);
                 }
             }
             remember_working_session();
-            notice = cap ? "Sender cap saved for this setup." : "This setup now uses FrameSender's own rate.";
+            notice = cap || format ? "Stream settings saved." : "Using Sender settings.";
             error.clear();
         } catch (const std::exception& e) {
             error = e.what();
@@ -2297,7 +2301,7 @@ int run_gui(const std::string& options) {
                 section("Live video tuning");
                 const auto& report = stats.stream_report;
                 ImGui::BeginDisabled(benchmark_wait || !stats.synchronized || !stats.last_detection_ns);
-                if (ImGui::Button("Tune this setup")) {
+                if (ImGui::Button("Optimize pipeline")) {
                     try {
                         app.tune_live_stream();
                         error.clear();
@@ -2305,16 +2309,18 @@ int run_gui(const std::string& options) {
                         error = e.what();
                     }
                 }
-                hover_help("Keep the sender picture moving during the test. Mouse control stays off.");
+                hover_help("Keep the picture moving. Compatible Senders test four formats, including lossy RGB565 and JPEG. Mouse control stays off.");
                 ImGui::EndDisabled();
                 if (!report.message.empty())
                     status_note(report.message.c_str());
-                if (!report.samples.empty() && ImGui::BeginTable("Live stream results", 5, ImGuiTableFlags_Borders)) {
-                    for (const auto* heading : {"Cap", "Video FPS", "Model FPS", "Capture p95", "Expired"})
+                if (!report.samples.empty() && ImGui::BeginTable("Live stream results", 6, ImGuiTableFlags_Borders)) {
+                    for (const auto* heading : {"Format", "Cap", "Video FPS", "Model FPS", "Age p95", "Incomplete"})
                         ImGui::TableSetupColumn(heading);
                     ImGui::TableHeadersRow();
                     for (const auto& sample : report.samples) {
                         ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(stream_formats[sample.format]);
                         ImGui::TableNextColumn();
                         if (sample.cap)
                             ImGui::Text("%d", sample.cap);
@@ -2330,26 +2336,41 @@ int run_gui(const std::string& options) {
                         else
                             ImGui::TextUnformatted("-");
                         ImGui::TableNextColumn();
-                        ImGui::Text("%llu", static_cast<unsigned long long>(sample.expired));
+                        if (sample.completed || sample.incomplete)
+                            ImGui::Text("%.1f%%", sample.loss() * 100.);
+                        else
+                            ImGui::TextUnformatted("-");
                     }
                     ImGui::EndTable();
                 }
                 if (report.recommended_cap) {
                     const int cap = *report.recommended_cap;
+                    ImGui::Text("Suggested format: %s", stream_formats[report.recommended_format]);
+                    if (report.recommended_format >= 3)
+                        ImGui::TextWrapped("Lossy format. Check colors and detection accuracy before saving.");
+                    if (!report.samples.empty()) {
+                        const auto& base = report.samples.front();
+                        if (base.incomplete)
+                            ImGui::TextWrapped("Incomplete frames detected. Check network load and packet loss.");
+                        else if (base.video_fps > base.detection_fps * 1.15)
+                            ImGui::TextWrapped("Model processing or its FPS limit may be slowing detection.");
+                        else if (base.cap && base.video_fps < base.cap * .9)
+                            ImGui::TextWrapped("Video below cap. Check capture cadence and link capacity.");
+                    }
                     if (cap)
                         ImGui::Text("Suggested Sender cap: %d FPS", cap);
                     else
                         ImGui::TextUnformatted("Suggested: use Sender's own rate");
                     ImGui::BeginDisabled(benchmark_wait != nullptr);
-                    if (ImGui::Button("Apply and save Sender cap"))
-                        save_sender_cap(cap);
+                    if (ImGui::Button("Apply and save stream settings"))
+                        save_sender_cap(cap, report.recommended_format);
                     ImGui::EndDisabled();
                 }
-                if (settings.sender_fps) {
-                    ImGui::Text("Saved Sender cap: %d FPS", settings.sender_fps);
+                if (settings.sender_fps || settings.sender_format) {
+                    ImGui::Text("Saved format: %s | Cap: %d (0 = Sender)", stream_formats[settings.sender_format], settings.sender_fps);
                     ImGui::BeginDisabled(benchmark_wait != nullptr);
-                    if (ImGui::Button("Use FrameSender's own rate"))
-                        save_sender_cap(0);
+                    if (ImGui::Button("Use FrameSender settings"))
+                        save_sender_cap(0, 0);
                     ImGui::EndDisabled();
                 }
             }
@@ -3677,6 +3698,9 @@ int run_gui(const std::string& options) {
                     }
                     ImGui::Text("Frame pool: 28 MiB | GPU free at load: %.0f / %.0f MiB", stats.gpu_free_mib,
                                 stats.gpu_total_mib);
+                    ImGui::Text("Evicted: %llu | Partial frames skipped: %llu",
+                                static_cast<unsigned long long>(stats.network.evicted),
+                                static_cast<unsigned long long>(stats.network.partial_skipped));
                     ImGui::Text("Expired: %llu | Replaced: %llu | Stale: %llu",
                                 static_cast<unsigned long long>(stats.network.expired),
                                 static_cast<unsigned long long>(stats.replaced),
