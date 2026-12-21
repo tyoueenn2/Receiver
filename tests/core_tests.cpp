@@ -188,7 +188,9 @@ int main() {
         CHECK(r.stats.expired == 1);
         for (uint32_t s = 4; s < 8; ++s)
             r.accept(packets(s)[0], 30'000'000 + s);
-        CHECK(r.stats.evicted >= 1);
+        // Frame 7 displaces frame 4 from the three assembly slots.
+        CHECK(r.stats.evicted == 1);
+        CHECK(r.stats.partial_skipped == 0);
         auto last = packets(8, 320, 160, 2);
         for (auto& packet : last) {
             auto f = r.accept(packet, 31'000'000);
@@ -196,8 +198,10 @@ int main() {
                 completed = f;
         }
         CHECK(completed->header.sequence == 8 && completed->header.format == 2);
-        CHECK(r.stats.partial_skipped == 3);
-        CHECK(r.stats.incomplete() == r.stats.expired + r.stats.evicted + 3);
+        // Starting frame 8 evicts 5. Completing it supersedes only 6 and 7.
+        CHECK(r.stats.evicted == 2);
+        CHECK(r.stats.partial_skipped == 2);
+        CHECK(r.stats.incomplete() == 5); // One expired, two evicted, two superseded.
         CHECK(completed->pixels[42] == 42);
         r.reset(8);
         CHECK(!r.accept(last[0], 32'000'000));
