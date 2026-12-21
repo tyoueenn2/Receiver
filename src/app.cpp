@@ -416,7 +416,7 @@ void App::measure_stream_locked(int64_t now, bool sender_alive, int acknowledged
     if (!sender_alive || acknowledged_cap != cap || acknowledged_at < test.requested_at ||
         now - acknowledged_at >= stream_rate::lease_ns) {
         if (now - test.requested_at >= 2'000'000'000)
-            finish_stream_test_locked(sender_alive ? "FPS cap was not confirmed. Use an updated FrameSender."
+            finish_stream_test_locked(sender_alive ? "Stream settings were not confirmed. Use an updated FrameSender."
                                                    : "FrameSender disconnected during the test.");
         return;
     }
@@ -453,7 +453,7 @@ void App::measure_stream_locked(int64_t now, bool sender_alive, int acknowledged
     if (report.samples.size() < test.trials.size()) {
         test.requested_at = now;
         test.sample_started = test.acknowledged_at = 0;
-        report.message = "Switching FrameSender's FPS cap.";
+        report.message = "Switching stream settings.";
         return;
     }
     double peak = 0;
@@ -834,7 +834,10 @@ void App::receive_loop() {
             stats_.synchronized = clock_.synchronized(now);
             stats_.clock_uncertainty_ms = clock_.uncertainty_ms();
             if (stream_test_)
-                measure_stream_locked(now, session && !sender_lost, rate ? int(rate->fps) : -1, rate_acknowledged);
+                measure_stream_locked(now, session && !sender_lost,
+                                      rate && rate->format == stream_test_->trials[stats_.stream_report.samples.size()].format
+                                          ? int(rate->fps) : -1,
+                                      rate_acknowledged);
             if (session && !sender_lost) {
                 if (stream_test_) {
                     const auto trial = stream_test_->trials[stats_.stream_report.samples.size()];

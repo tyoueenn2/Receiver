@@ -52,7 +52,8 @@ class Peer {
     UdpSocket socket{"127.0.0.1", 0};
     uint64_t session = 0x0102030405060708ull;
     std::vector<uint16_t> requests;
-    int rate = -1;
+    int rate = -1, format = 0;
+    bool allow_formats = false;
     bool acknowledge_rate = false;
     bool extended = false;
     bool frames = false;
@@ -88,6 +89,7 @@ class Peer {
                 const auto request = stream_rate::decode(Bytes(packet.data(), size_t(n)), session);
                 CHECK(request.has_value());
                 rate = request->fps;
+                format = request->format;
                 if (acknowledge_rate)
                     CHECK(socket.send(stream_rate::encode(*request, true), target_));
                 continue;
@@ -96,6 +98,10 @@ class Peer {
                 if (be64(packet.data() + 8) == session) {
                     CHECK(be32(packet.data() + 4) == 0x01030000u);
                     extended = true;
+                    if (allow_formats) {
+                        std::memcpy(packet.data(), "UVFA", 4);
+                        CHECK(socket.send(Bytes(packet.data(), 16), target_));
+                    }
                 }
                 continue;
             }
@@ -548,6 +554,26 @@ void live_tuning() {
     app.configure(config);
     until(app, "applying a different cap", [&] { peer.poll(); return peer.rate == config.sender_fps; });
 
+    // An ordinary v1 peer has already completed its FPS-only sweep.
+    // Advertise live format support and change only the format at a fixed cap.
+    peer.allow_formats = true;
+    config.sender_format = 2;
+    app.configure(config);
+    until(app, "BGRA lease", [&] {
+        peer.poll();
+        return peer.format == 2 && peer.rate == config.sender_fps;
+    });
+    app.tune_live_stream();
+    until(app, "first format change during tuning", [&] {
+        peer.poll();
+        CHECK(!app.status().armed);
+        return peer.format == 1;
+    }, 6500);
+    app.cancel_benchmark();
+    until(app, "format restoration on cancel", [&] {
+        peer.poll();
+        return peer.format == 2 && peer.rate == config.sender_fps;
+    });
     peer.acknowledge_rate = false;
     app.tune_live_stream();
     until(app, "an unsupported Sender response", [&] {
@@ -557,7 +583,7 @@ void live_tuning() {
     CHECK(app.status().stream_report.message.find("updated FrameSender") != std::string::npos);
     peer.frames = false;
     app.stop();
-    until(app, "the rate release on stop", [&] { peer.poll(false); return peer.rate == 0; });
+    until(app, "the rate release on stop", [&] { peer.poll(false); return peer.rate == 0 && peer.format == 0; });
 }
 } // namespace
 int main(int argc, char** argv) {
